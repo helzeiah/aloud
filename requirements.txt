@@ -1,0 +1,6 @@
+kokoro-mlx>=0.1.2
+sounddevice
+soundfile
+numpy
+spacy
+pynput
