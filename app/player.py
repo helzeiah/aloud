@@ -1,9 +1,15 @@
 """
-Playback on one permanent worker thread.
+Playback on one permanent worker thread, one sentence ahead of itself.
 
 The hotkey callback must return immediately — it runs inside the event tap —
 so a read is just a queue put. Each request carries its own stop Event, so a
 new request can cancel the one in flight without racing it.
+
+Sentence N+1 is synthesized while sentence N plays (producer-consumer over a
+bounded queue). Kokoro's real-time factor is ~0.09, so from the second
+sentence on the producer is always waiting on the consumer and playback is
+gapless; synthesizing one sentence at a time left an audible hole between
+every pair.
 """
 
 import queue
@@ -56,6 +62,17 @@ def stop():
     sd.stop()
 
 
+def _put_or_abort(audio_q: queue.Queue, item, stop_evt: threading.Event) -> bool:
+    """Blocking put that gives up when the request is cancelled."""
+    while not stop_evt.is_set():
+        try:
+            audio_q.put(item, timeout=0.1)
+            return True
+        except queue.Full:
+            pass
+    return False
+
+
 def _worker():
     while True:
         req = _q.get()
@@ -74,11 +91,28 @@ def _worker():
 
 
 def _speak(req: "_Request"):
-    for sentence in split_sentences(req.text):
-        if req.stop.is_set():
-            return
-        audio = tts.generate(sentence).audio
-        if req.stop.is_set():
+    sentences = split_sentences(req.text)
+    if not sentences:
+        return
+
+    audio_q: queue.Queue = queue.Queue(maxsize=2)
+
+    def produce():
+        try:
+            for sentence in sentences:
+                if req.stop.is_set():
+                    return
+                audio = tts.generate(sentence).audio
+                if not _put_or_abort(audio_q, audio, req.stop):
+                    return
+        finally:
+            _put_or_abort(audio_q, None, req.stop)
+
+    threading.Thread(target=produce, daemon=True, name="synth").start()
+
+    while not req.stop.is_set():
+        audio = audio_q.get()
+        if audio is None:
             return
         sd.play(audio, tts.SR)
         sd.wait()
