@@ -1,0 +1,10 @@
+#!/bin/bash
+# Double-click aloud.app to launch (or, if running, open the settings window).
+# The app is spawned DETACHED: running it inside the LaunchServices script-
+# bundle context leaves the menu bar icon unplaced on macOS 26.
+PROJECT="$(cd "$(dirname "$0")/../../.." && pwd)"
+LOG="$HOME/Library/Logs/aloud.log"
+echo "=== aloud launcher $(date) ===" >> "$LOG"
+cd "$PROJECT"
+/usr/bin/nohup "$PROJECT/.venv/bin/python" -m app.main >> "$LOG" 2>&1 < /dev/null &
+exit 0
