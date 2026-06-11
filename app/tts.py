@@ -12,10 +12,9 @@ inferences overlap. The producer-consumer player only ever asks for one.
 import threading
 import time
 
-SR = 24000
+from app import config
 
-VOICE = "af_sky"
-SPEED = 1.1
+SR = 24000
 
 _model = None
 _lock = threading.RLock()
@@ -28,16 +27,6 @@ class Speech:
 
     def __init__(self, audio):
         self.audio = audio
-
-
-def set_voice(name: str):
-    global VOICE
-    VOICE = name
-
-
-def set_speed(speed: float):
-    global SPEED
-    SPEED = float(speed)
 
 
 def load():
@@ -70,6 +59,6 @@ def generate(sentence: str) -> Speech:
     """Synthesize one sentence with the current voice. Thread-safe."""
     with _lock:
         load()
-        result = _model.generate(text=sentence, voice=VOICE,
-                                 speed=SPEED, sample_rate=SR)
+        result = _model.generate(text=sentence, voice=config.get("voice"),
+                                 speed=config.get("speed"), sample_rate=SR)
         return Speech(result.audio)

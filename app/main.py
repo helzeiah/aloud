@@ -18,11 +18,8 @@ from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOp
 from pynput import keyboard
 from PyObjCTools import AppHelper
 
-from app import capture, player, tts
+from app import capture, config, player, tts
 from app.menubar import AloudApp
-
-HOTKEY_READ = "<ctrl>+<shift>+r"
-HOTKEY_STOP = "<ctrl>+<shift>+period"
 
 _app: "AloudApp | None" = None
 
@@ -53,6 +50,8 @@ def _load_model():
 def main():
     global _app
 
+    config.load()
+
     NSApplication.sharedApplication().setActivationPolicy_(
         NSApplicationActivationPolicyAccessory)
     AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
@@ -65,7 +64,8 @@ def main():
 
     threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 
-    listener = keyboard.GlobalHotKeys({HOTKEY_READ: do_read, HOTKEY_STOP: do_stop})
+    listener = keyboard.GlobalHotKeys({config.get("hotkey_read"): do_read,
+                                       config.get("hotkey_stop"): do_stop})
     listener.daemon = True
     listener.start()
 

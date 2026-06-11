@@ -10,7 +10,7 @@ from typing import Callable
 
 import rumps
 
-from app import icons, tts
+from app import config, icons
 
 # Kokoro's American voices, best first (upstream grades af_heart highest).
 VOICES = [
@@ -43,13 +43,13 @@ class AloudApp(rumps.App):
         voice_menu = rumps.MenuItem("Voice")
         for name, label in VOICES:
             item = rumps.MenuItem(label, callback=self._make_voice_cb(name))
-            item.state = name == tts.VOICE
+            item.state = name == config.get("voice")
             voice_menu.add(item)
 
         speed_menu = rumps.MenuItem("Speed")
         for speed in SPEEDS:
             item = rumps.MenuItem(f"{speed}×", callback=self._make_speed_cb(speed))
-            item.state = abs(speed - tts.SPEED) < 1e-6
+            item.state = abs(speed - config.get("speed")) < 1e-6
             speed_menu.add(item)
 
         self.menu = [
@@ -85,18 +85,19 @@ class AloudApp(rumps.App):
 
     def _make_voice_cb(self, name: str):
         def cb(item):
-            tts.set_voice(name)
+            config.set("voice", name)
             self._refresh()
         return cb
 
     def _make_speed_cb(self, speed: float):
         def cb(item):
-            tts.set_speed(speed)
+            config.set("speed", speed)
             self._refresh()
         return cb
 
     def _refresh(self):
         for name, label in VOICES:
-            self.menu["Voice"][label].state = name == tts.VOICE
+            self.menu["Voice"][label].state = name == config.get("voice")
         for speed in SPEEDS:
-            self.menu["Speed"][f"{speed}×"].state = abs(speed - tts.SPEED) < 1e-6
+            self.menu["Speed"][f"{speed}×"].state = (
+                abs(speed - config.get("speed")) < 1e-6)
