@@ -54,8 +54,14 @@ _runloop = None
 
 def _build_keymaps():
     """Translate keycodes 0–127 through the active layout, unmodified."""
+    # A private event source has its own clean modifier state. Events made
+    # with a None source consult the session state, which can hold latched
+    # modifiers (e.g. from synthetic events) — then every keycode translates
+    # to a control character and no binding parses. Zeroing the event's
+    # flags is NOT sufficient; the source state still leaks in.
+    src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStatePrivate)
     for code in range(128):
-        ev = Quartz.CGEventCreateKeyboardEvent(None, code, True)
+        ev = Quartz.CGEventCreateKeyboardEvent(src, code, True)
         Quartz.CGEventSetFlags(ev, 0)
         length, chars = Quartz.CGEventKeyboardGetUnicodeString(ev, 4, None, None)
         if length != 1 or not chars or not chars.isprintable() or chars == " ":
