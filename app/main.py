@@ -15,10 +15,9 @@ import threading
 import rumps
 from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
 from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
-from pynput import keyboard
 from PyObjCTools import AppHelper
 
-from app import capture, config, player, tts
+from app import capture, config, hotkeys, player, tts
 from app.menubar import AloudApp
 
 _app: "AloudApp | None" = None
@@ -38,6 +37,11 @@ def do_read():
 
 def do_stop():
     player.stop()
+
+
+def apply_bindings():
+    hotkeys.set_bindings({config.get("hotkey_read"): do_read,
+                          config.get("hotkey_stop"): do_stop})
 
 
 def _load_model():
@@ -64,10 +68,7 @@ def main():
 
     threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 
-    listener = keyboard.GlobalHotKeys({config.get("hotkey_read"): do_read,
-                                       config.get("hotkey_stop"): do_stop})
-    listener.daemon = True
-    listener.start()
+    apply_bindings()
 
     _app.run()
 
