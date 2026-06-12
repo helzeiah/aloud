@@ -69,6 +69,8 @@ def main():
     threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 
     apply_bindings()
+    if not hotkeys.start():
+        print("hotkey tap refused — grant Accessibility access", flush=True)
 
     _app.run()
 
