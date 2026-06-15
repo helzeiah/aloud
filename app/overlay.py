@@ -63,6 +63,20 @@ def hide():
 
 # ── Main-thread implementation ─────────────────────────────────────────────────
 
+def _rounded_mask(radius: float) -> NSImage:
+    """Stretchable rounded-rect template that clips the visual effect view."""
+    size = radius * 2 + 1
+    image = NSImage.alloc().initWithSize_((size, size))
+    image.lockFocus()
+    NSColor.blackColor().set()
+    NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+        ((0, 0), (size, size)), radius, radius).fill()
+    image.unlockFocus()
+    image.setCapInsets_((radius, radius, radius, radius))
+    image.setResizingMode_(NSImageResizingModeStretch)
+    return image
+
+
 def _ensure_panel():
     global _panel, _label, _effect
     if _panel is not None:
@@ -88,8 +102,9 @@ def _ensure_panel():
     _effect.setMaterial_(_NSVisualEffectMaterialHUDWindow)
     _effect.setBlendingMode_(0)  # behind window
     _effect.setState_(1)         # active
-    _effect.setWantsLayer_(True)
-    _effect.layer().setCornerRadius_(16.0)
+    # Rounded corners need a real mask image: the vibrancy backdrop ignores
+    # layer cornerRadius, leaving a square box visible behind the corners.
+    _effect.setMaskImage_(_rounded_mask(16.0))
     _panel.setContentView_(_effect)
 
     _label = NSTextField.alloc().initWithFrame_(NSMakeRect(_PAD_X, _PAD_Y, 348, 44))
