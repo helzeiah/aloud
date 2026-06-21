@@ -27,12 +27,12 @@ def do_read():
     if not tts.is_ready():
         rumps.notification("aloud", "", "Still loading the voice model…", sound=False)
         return
-    text = capture.get_selected_text()
-    if not text:
+    grabbed = capture.grab()
+    if not grabbed.text:
         rumps.notification("aloud", "", "No text selected", sound=False)
         return
-    print(f"read hotkey: captured {len(text)} chars", flush=True)
-    player.request(text)
+    print(f"read hotkey: captured {len(grabbed.text)} chars", flush=True)
+    player.request(grabbed.text, grabbed.element, grabbed.base)
 
 
 def do_stop():
