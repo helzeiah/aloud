@@ -17,7 +17,7 @@ from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
 from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
 from PyObjCTools import AppHelper
 
-from app import capture, config, hotkeys, overlay, player, tts
+from app import capture, config, highlighter, hotkeys, player, tts
 from app.menubar import AloudApp
 
 _app: "AloudApp | None" = None
@@ -62,9 +62,9 @@ def main():
 
     player.init(on_start=lambda: AppHelper.callAfter(_app.set_speaking, True),
                 on_done=lambda: (AppHelper.callAfter(_app.set_speaking, False),
-                                 overlay.hide()),
-                on_sentence=lambda _el, words, _r: overlay.show_sentence(words),
-                on_word=lambda _el, index, _r: overlay.highlight_word(index))
+                                 highlighter.hide()),
+                on_sentence=highlighter.sentence,
+                on_word=highlighter.word)
 
     _app = AloudApp(on_read=do_read, on_stop=do_stop)
     _app.set_loading("Loading voice model…")
