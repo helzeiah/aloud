@@ -14,6 +14,7 @@ _DEFAULTS = {
     "speed":        1.1,
     "hotkey_read":  "<ctrl>+<shift>+r",
     "hotkey_stop":  "<ctrl>+<shift>+.",
+    "captions":     True,
 }
 
 _state: dict = {}

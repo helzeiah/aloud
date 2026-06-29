@@ -61,8 +61,20 @@ class AloudApp(rumps.App):
             voice_menu,
             speed_menu,
             None,
+            self._captions_item(),
+            None,
             rumps.MenuItem("Quit aloud", callback=rumps.quit_application),
         ]
+
+    def _captions_item(self) -> rumps.MenuItem:
+        item = rumps.MenuItem("Highlight While Speaking",
+                              callback=self._on_captions_toggle)
+        item.state = bool(config.get("captions"))
+        return item
+
+    def _on_captions_toggle(self, item):
+        config.set("captions", not config.get("captions"))
+        item.state = bool(config.get("captions"))
 
     # ── status ────────────────────────────────────────────────────────────────
 
