@@ -39,6 +39,7 @@ class AloudApp(rumps.App):
         self._on_read = on_read
         self._on_stop = on_stop
         self._pulse_on = False
+        self._pulse_timer = rumps.Timer(self._pulse, 0.4)
 
         voice_menu = rumps.MenuItem("Voice")
         for name, label in VOICES:
@@ -85,7 +86,18 @@ class AloudApp(rumps.App):
         self.menu[_STATUS_KEY].title = message
 
     def set_speaking(self, speaking: bool):
-        self.icon = self._icons.get(icons.SPEAK_1 if speaking else icons.IDLE)
+        if speaking:
+            self._pulse_on = True
+            self._pulse_timer.start()
+        else:
+            self._pulse_timer.stop()
+            self.icon = self._icons.get(icons.IDLE)
+
+    def _pulse(self, _):
+        # rumps.Timer must be started from the main thread or it never fires.
+        self._pulse_on = not self._pulse_on
+        self.icon = self._icons.get(
+            icons.SPEAK_2 if self._pulse_on else icons.SPEAK_1)
 
     # ── callbacks ─────────────────────────────────────────────────────────────
 
