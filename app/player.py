@@ -32,6 +32,7 @@ from app.split import split_spans
 
 _WORD = re.compile(r"\S+")
 
+_FADE_S = 0.010
 _CHUNK = 1024        # ~43ms at 24kHz; granularity of stop checks + word timing
 
 _q: "queue.Queue[_Request]" = queue.Queue()
@@ -111,9 +112,13 @@ def _put_or_abort(audio_q: queue.Queue, item, stop_evt: threading.Event) -> bool
 
 
 def _condition(audio: np.ndarray) -> np.ndarray:
-    """float32, clipped to [-1, 1]."""
+    """float32, clipped to [-1, 1], short fade-in/out against boundary clicks."""
     audio = np.array(audio, dtype=np.float32, copy=True)
     np.clip(audio, -1.0, 1.0, out=audio)
+    fade = min(int(_FADE_S * tts.SR), len(audio) // 2)
+    if fade > 0:
+        audio[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        audio[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
     return audio
 
 
