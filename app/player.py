@@ -32,6 +32,7 @@ from app.split import split_spans
 
 _WORD = re.compile(r"\S+")
 
+_LEAD_IN_S = 0.20    # silence before first speech: the amp wake transient lands here
 _FADE_S = 0.010
 _CHUNK = 1024        # ~43ms at 24kHz; granularity of stop checks + word timing
 
@@ -197,6 +198,9 @@ def _speak(req: "_Request"):
     stream = sd.OutputStream(samplerate=tts.SR, channels=1, dtype="float32",
                              latency="low")
     stream.start()
+    # Bluetooth speakers and headphones wake their amp on the first sample;
+    # without this the first phoneme is what gets chewed up.
+    stream.write(np.zeros(int(_LEAD_IN_S * tts.SR), dtype=np.float32))
     try:
         while not req.stop.is_set():
             item = audio_q.get()
