@@ -6,6 +6,8 @@ AppHelper.callAfter before touching the menu. AppKit is not thread-safe, and
 a rumps.Timer started off the main thread never fires at all.
 """
 
+import subprocess
+from pathlib import Path
 from typing import Callable
 
 import rumps
@@ -27,6 +29,22 @@ VOICES = [
 ]
 
 SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
+
+_LAUNCH_AGENT = Path.home() / "Library/LaunchAgents/com.helzeiah.aloud.plist"
+_BUNDLE_EXEC = Path(__file__).resolve().parent.parent / "aloud.app/Contents/MacOS/aloud"
+
+
+def _plist() -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>Label</key><string>com.helzeiah.aloud</string>
+    <key>ProgramArguments</key><array><string>{_BUNDLE_EXEC}</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><false/>
+    <key>StandardOutPath</key><string>{Path.home()}/Library/Logs/aloud.log</string>
+    <key>StandardErrorPath</key><string>{Path.home()}/Library/Logs/aloud.log</string>
+</dict></plist>"""
 
 _STATUS_KEY = "Loading voice model…"   # menu dict key; the shown title varies
 
@@ -63,9 +81,27 @@ class AloudApp(rumps.App):
             speed_menu,
             None,
             self._captions_item(),
+            self._login_item(),
             None,
             rumps.MenuItem("Quit aloud", callback=rumps.quit_application),
         ]
+
+    def _login_item(self) -> rumps.MenuItem:
+        item = rumps.MenuItem("Start at Login", callback=self._on_login_toggle)
+        item.state = _LAUNCH_AGENT.exists()
+        return item
+
+    def _on_login_toggle(self, item):
+        if _LAUNCH_AGENT.exists():
+            subprocess.run(["launchctl", "unload", str(_LAUNCH_AGENT)],
+                           capture_output=True)
+            _LAUNCH_AGENT.unlink()
+        else:
+            _LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
+            _LAUNCH_AGENT.write_text(_plist())
+            subprocess.run(["launchctl", "load", str(_LAUNCH_AGENT)],
+                           capture_output=True)
+        item.state = _LAUNCH_AGENT.exists()
 
     def _captions_item(self) -> rumps.MenuItem:
         item = rumps.MenuItem("Highlight While Speaking",
