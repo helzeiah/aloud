@@ -10,7 +10,10 @@ import os
 
 os.environ.setdefault("BLIS_NUM_THREADS", "1")
 
+import fcntl
+import sys
 import threading
+from pathlib import Path
 
 import rumps
 from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
@@ -20,7 +23,22 @@ from PyObjCTools import AppHelper
 from app import capture, config, highlighter, hotkeys, player, tts
 from app.menubar import AloudApp
 
+_LOCK_PATH = Path.home() / ".config" / "aloud" / "app.lock"
+_lock_handle = None
+
 _app: "AloudApp | None" = None
+
+
+def _ensure_single_instance() -> bool:
+    """Hold an exclusive flock for the life of the process."""
+    global _lock_handle
+    _LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _lock_handle = open(_LOCK_PATH, "w")
+    try:
+        fcntl.flock(_lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
 
 
 def do_read():
@@ -53,6 +71,10 @@ def _load_model():
 
 def main():
     global _app
+
+    if not _ensure_single_instance():
+        print("aloud is already running.", flush=True)
+        sys.exit(0)
 
     config.load()
 
