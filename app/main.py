@@ -62,6 +62,23 @@ def apply_bindings():
                           config.get("hotkey_stop"): do_stop})
 
 
+_ENGINE_NAMES = {tts.KOKORO: "Kokoro", tts.QWEN3: "Qwen3-TTS"}
+
+
+def on_voice_change():
+    """The picked voice may belong to the other engine — reload off-main so
+    the menu stays responsive through a multi-GB first download."""
+    engine, _ = tts.split_voice()
+    if engine == tts.current_engine():
+        return
+    player.stop()
+    tts.begin_switch()
+    label = _ENGINE_NAMES.get(engine, engine)
+    _app.set_loading(f"Loading {label}…" if tts.is_downloaded(engine)
+                     else f"Downloading {label}…")
+    threading.Thread(target=_load_model, daemon=True, name="model-load").start()
+
+
 def _load_model():
     """The ~4 s model load, off the main thread so the menu bar appears now."""
     tts.load()
@@ -88,7 +105,9 @@ def main():
                 on_sentence=highlighter.sentence,
                 on_word=highlighter.word)
 
-    _app = AloudApp(on_read=do_read, on_stop=do_stop)
+    _app = AloudApp(on_read=do_read, on_stop=do_stop,
+                    restart_hotkeys_fn=apply_bindings,
+                    on_voice_change=on_voice_change)
     _app.set_loading("Loading voice model…")
 
     threading.Thread(target=_load_model, daemon=True, name="model-load").start()

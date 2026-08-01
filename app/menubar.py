@@ -1,9 +1,12 @@
 """
-The menu bar UI (rumps).
+rumps menu bar app.
 
-All methods here must be called on the main thread — main.py hops back with
-AppHelper.callAfter before touching the menu. AppKit is not thread-safe, and
-a rumps.Timer started off the main thread never fires at all.
+Native SF Symbol template icon (book when idle, pulsing speaker while
+reading), native NSMenuItem checkmarks, mac-style shortcut display (⌃⇧R),
+and press-to-capture shortcut recording.
+
+All methods on AloudApp must be called on the main thread — main.py
+marshals player-thread callbacks through AppHelper.callAfter.
 """
 
 import subprocess
@@ -12,21 +15,89 @@ from typing import Callable
 
 import rumps
 
-from app import config, icons
+from app import config, hotkeys, icons
 
-# Kokoro's American voices, best first (upstream grades af_heart highest).
-VOICES = [
-    ("af_heart", "Heart (US, female)"),
-    ("af_bella", "Bella (US, female)"),
-    ("af_nicole", "Nicole (US, female)"),
-    ("af_sky", "Sky (US, female)"),
-    ("am_adam", "Adam (US, male)"),
-    ("am_michael", "Michael (US, male)"),
-    ("bf_emma", "Emma (UK, female)"),
-    ("bf_isabella", "Isabella (UK, female)"),
-    ("bm_george", "George (UK, male)"),
-    ("bm_lewis", "Lewis (UK, male)"),
+# Every voice, across both engines, keyed "<engine>:<name>" so one menu
+# selection picks the engine and the voice together (see app/tts.py).
+#
+# Kokoro entries carry upstream's overall grade (hexgrad/Kokoro-82M
+# VOICES.md): A voices had many hours of training data, D/F ones only
+# minutes and sound rough — worth showing so the menu isn't a flat list of
+# 40 equally-plausible names.
+#
+# Kokoro's Japanese (jf_/jm_) and Chinese (zf_/zm_) voices are deliberately
+# absent: their G2P needs pyopenjtalk / jieba+pypinyin, which aren't
+# installed. Everything listed phonemizes through the bundled espeak-ng
+# fallback, so it works with no extra dependencies.
+VOICE_GROUPS = [
+    ("American English", [
+        ("kokoro:af_heart",      "Heart · US female · A"),
+        ("kokoro:af_bella",      "Bella · US female · A−"),
+        ("kokoro:af_nicole",     "Nicole · US female, ASMR · B−"),
+        ("kokoro:af_aoede",      "Aoede · US female · C+"),
+        ("kokoro:af_kore",       "Kore · US female · C+"),
+        ("kokoro:af_sarah",      "Sarah · US female · C+"),
+        ("kokoro:af_alloy",      "Alloy · US female · C"),
+        ("kokoro:af_nova",       "Nova · US female · C"),
+        ("kokoro:af_sky",        "Sky · US female · C−"),
+        ("kokoro:af_jessica",    "Jessica · US female · D"),
+        ("kokoro:af_river",      "River · US female · D"),
+        ("kokoro:am_fenrir",     "Fenrir · US male · C+"),
+        ("kokoro:am_michael",    "Michael · US male · C+"),
+        ("kokoro:am_puck",       "Puck · US male · C+"),
+        ("kokoro:am_echo",       "Echo · US male · D"),
+        ("kokoro:am_eric",       "Eric · US male · D"),
+        ("kokoro:am_liam",       "Liam · US male · D"),
+        ("kokoro:am_onyx",       "Onyx · US male · D"),
+        ("kokoro:am_santa",      "Santa · US male · D−"),
+        ("kokoro:am_adam",       "Adam · US male · F+"),
+    ]),
+    ("British English", [
+        ("kokoro:bf_emma",       "Emma · UK female · B−"),
+        ("kokoro:bf_isabella",   "Isabella · UK female · C"),
+        ("kokoro:bf_alice",      "Alice · UK female · D"),
+        ("kokoro:bf_lily",       "Lily · UK female · D"),
+        ("kokoro:bm_fable",      "Fable · UK male · C"),
+        ("kokoro:bm_george",     "George · UK male · C"),
+        ("kokoro:bm_lewis",      "Lewis · UK male · D+"),
+        ("kokoro:bm_daniel",     "Daniel · UK male · D"),
+    ]),
+    ("Other Languages", [
+        ("kokoro:ff_siwis",      "Siwis · French female · B−"),
+        ("kokoro:ef_dora",       "Dora · Spanish female"),
+        ("kokoro:em_alex",       "Alex · Spanish male"),
+        ("kokoro:em_santa",      "Santa · Spanish male"),
+        ("kokoro:if_sara",       "Sara · Italian female · C"),
+        ("kokoro:im_nicola",     "Nicola · Italian male · C"),
+        ("kokoro:pf_dora",       "Dora · Portuguese female"),
+        ("kokoro:pm_alex",       "Alex · Portuguese male"),
+        ("kokoro:pm_santa",      "Santa · Portuguese male"),
+        ("kokoro:hf_alpha",      "Alpha · Hindi female · C"),
+        ("kokoro:hf_beta",       "Beta · Hindi female · C"),
+        ("kokoro:hm_omega",      "Omega · Hindi male · C"),
+        ("kokoro:hm_psi",        "Psi · Hindi male · C"),
+    ]),
+    # Qwen3-TTS's nine preset speakers. Far more natural than Kokoro, at
+    # ~1.3 s to the first sentence and ~3.1 GB resident while selected —
+    # hence the group title. All nine are cross-lingual and read English;
+    # the label says which language each one is native to, since that is
+    # what their accent follows.
+    ("Qwen3-TTS · best quality, slower", [
+        ("qwen3:ryan",        "Ryan · English male"),
+        ("qwen3:aiden",       "Aiden · English male"),
+        ("qwen3:serena",      "Serena · Chinese female"),
+        ("qwen3:vivian",      "Vivian · Chinese female"),
+        ("qwen3:eric",        "Eric · Chinese male"),
+        ("qwen3:dylan",       "Dylan · Chinese male"),
+        ("qwen3:uncle_fu",    "Uncle Fu · Chinese male"),
+        ("qwen3:ono_anna",    "Ono Anna · Japanese female"),
+        ("qwen3:sohee",       "Sohee · Korean female"),
+    ]),
 ]
+
+# Flat (id, label) list in menu order; the settings window's popup button
+# indexes into this, so its order must match what the menu shows.
+VOICES = [entry for _, voices in VOICE_GROUPS for entry in voices]
 
 SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
 
@@ -46,118 +117,264 @@ def _plist() -> str:
     <key>StandardErrorPath</key><string>{Path.home()}/Library/Logs/aloud.log</string>
 </dict></plist>"""
 
+
 _STATUS_KEY = "Loading voice model…"   # menu dict key; the shown title varies
 
 
 class AloudApp(rumps.App):
-    def __init__(self, on_read: Callable, on_stop: Callable):
+    def __init__(self, on_read: Callable, on_stop: Callable,
+                 restart_hotkeys_fn: Callable, on_voice_change: Callable = None):
         self._icons = icons.render_all()
-        super().__init__("aloud", icon=self._icons.get(icons.IDLE),
-                         template=True, quit_button=None)
-        self._on_read = on_read
-        self._on_stop = on_stop
-        self._pulse_on = False
-        self._pulse_timer = rumps.Timer(self._pulse, 0.4)
+        super().__init__(
+            "aloud",
+            title=None if self._icons else "📖",
+            icon=self._icons.get(icons.IDLE),
+            template=True,
+            quit_button=None,
+        )
+        self._do_read = on_read
+        self._do_stop = on_stop
+        self._restart_hotkeys = restart_hotkeys_fn
+        self._on_voice_change = on_voice_change
+        self._pulse_on = True
+        self._has_error = False
+        self._capturing: str | None = None  # config key being rebound, if any
 
+        self._status_item = rumps.MenuItem(_STATUS_KEY)
+        self._read_item = rumps.MenuItem("Read Selection", callback=None)
+        self._stop_item = rumps.MenuItem("Stop", callback=None)
+
+        # 41 voices is too many for one flat menu, so each language group gets
+        # its own submenu under Voice.
         voice_menu = rumps.MenuItem("Voice")
-        for name, label in VOICES:
-            item = rumps.MenuItem(label, callback=self._make_voice_cb(name))
-            item.state = name == config.get("voice")
-            voice_menu.add(item)
+        self._voice_items: dict[str, rumps.MenuItem] = {}
+        for group, voices in VOICE_GROUPS:
+            group_menu = rumps.MenuItem(group)
+            for voice_id, label in voices:
+                item = rumps.MenuItem(label, callback=self._make_voice_cb(voice_id))
+                self._voice_items[voice_id] = item
+                group_menu.add(item)
+            voice_menu.add(group_menu)
 
         speed_menu = rumps.MenuItem("Speed")
+        self._speed_items: dict[float, rumps.MenuItem] = {}
         for speed in SPEEDS:
-            item = rumps.MenuItem(f"{speed}×", callback=self._make_speed_cb(speed))
-            item.state = abs(speed - config.get("speed")) < 1e-6
+            item = rumps.MenuItem(f"{speed:g}×", callback=self._make_speed_cb(speed))
+            self._speed_items[speed] = item
             speed_menu.add(item)
 
+        shortcut_menu = rumps.MenuItem("Shortcuts")
+        self._hk_read_item = rumps.MenuItem("", callback=self._on_rebind_read)
+        self._hk_stop_item = rumps.MenuItem("", callback=self._on_rebind_stop)
+        shortcut_menu.add(self._hk_read_item)
+        shortcut_menu.add(self._hk_stop_item)
+
+        self._captions_item = rumps.MenuItem("Highlight While Speaking",
+                                             callback=self._on_captions_toggle)
+        self._login_item = rumps.MenuItem("Start at Login", callback=self._on_login_toggle)
+
         self.menu = [
-            rumps.MenuItem(_STATUS_KEY, callback=None),
-            None,
-            rumps.MenuItem("Read Selection", callback=self._on_read_clicked),
-            rumps.MenuItem("Stop", callback=self._on_stop_clicked),
+            self._status_item,
+            self._read_item,
+            self._stop_item,
             None,
             voice_menu,
             speed_menu,
+            self._captions_item,
+            shortcut_menu,
             None,
-            self._captions_item(),
-            self._login_item(),
+            self._login_item,
             None,
             rumps.MenuItem("Quit aloud", callback=rumps.quit_application),
         ]
 
-    def _login_item(self) -> rumps.MenuItem:
-        item = rumps.MenuItem("Start at Login", callback=self._on_login_toggle)
-        item.state = _LAUNCH_AGENT.exists()
-        return item
+        self._pulse_timer = rumps.Timer(self._pulse, 0.4)
+        # macOS silently pushes overflow status items off-screen when the
+        # menu bar is full (especially next to a notch) — detect that and
+        # tell the user, otherwise the app just looks like it didn't launch.
+        self._visibility_timer = rumps.Timer(self._check_visibility, 6)
+        self._visibility_timer.start()
+        self._refresh()
 
-    def _on_login_toggle(self, item):
-        if _LAUNCH_AGENT.exists():
-            subprocess.run(["launchctl", "unload", str(_LAUNCH_AGENT)],
-                           capture_output=True)
-            _LAUNCH_AGENT.unlink()
-        else:
-            _LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
-            _LAUNCH_AGENT.write_text(_plist())
-            subprocess.run(["launchctl", "load", str(_LAUNCH_AGENT)],
-                           capture_output=True)
-        item.state = _LAUNCH_AGENT.exists()
-
-    def _captions_item(self) -> rumps.MenuItem:
-        item = rumps.MenuItem("Highlight While Speaking",
-                              callback=self._on_captions_toggle)
-        item.state = bool(config.get("captions"))
-        return item
-
-    def _on_captions_toggle(self, item):
-        config.set("captions", not config.get("captions"))
-        item.state = bool(config.get("captions"))
-
-    # ── status ────────────────────────────────────────────────────────────────
+    # ── State changes (main thread only) ───────────────────────────────────────
 
     def set_ready(self):
-        self.menu[_STATUS_KEY].title = "Ready — ⌃⇧R to read"
+        """Model finished loading — enable Read/Stop and drop the status row."""
+        if not self._has_error and _STATUS_KEY in self.menu:
+            del self.menu[_STATUS_KEY]
+        self._read_item.set_callback(self._on_read)
+        self._stop_item.set_callback(self._on_stop)
 
     def set_loading(self, message: str):
-        self.menu[_STATUS_KEY].title = message
+        """Another engine is loading — say so and disable Read/Stop meanwhile.
+
+        The status row is keyed by its original title, so it is re-inserted
+        under _STATUS_KEY and only then re-titled; changing a MenuItem's
+        title does not re-key rumps' menu dict.
+        """
+        if self._has_error:
+            return
+        if _STATUS_KEY not in self.menu:
+            self._status_item = rumps.MenuItem(_STATUS_KEY)
+            self.menu.insert_before("Read Selection", self._status_item)
+        self._status_item.title = message
+        self._read_item.set_callback(None)
+        self._stop_item.set_callback(None)
+
+    def set_error(self, message: str):
+        self._has_error = True
+        self._status_item.title = f"⚠️ {message}"
 
     def set_speaking(self, speaking: bool):
         if speaking:
             self._pulse_on = True
+            if self._icons:
+                self.icon = self._icons[icons.SPEAK_2]
+            else:
+                self.title = "🔊"
             self._pulse_timer.start()
         else:
             self._pulse_timer.stop()
-            self.icon = self._icons.get(icons.IDLE)
+            if self._icons:
+                self.icon = self._icons[icons.IDLE]
+            else:
+                self.title = "📖"
 
     def _pulse(self, _):
-        # rumps.Timer must be started from the main thread or it never fires.
         self._pulse_on = not self._pulse_on
-        self.icon = self._icons.get(
-            icons.SPEAK_2 if self._pulse_on else icons.SPEAK_1)
+        if self._icons:
+            self.icon = self._icons[icons.SPEAK_2 if self._pulse_on else icons.SPEAK_1]
+        else:
+            self.title = "🔊" if self._pulse_on else "📖"
 
-    # ── callbacks ─────────────────────────────────────────────────────────────
+    def _check_visibility(self, timer):
+        timer.stop()
+        try:
+            item = self._nsapp.nsstatusitem
+            frame = item.button().window().frame()
+            print(f"status item: visible={item.isVisible()} length={item.length()} "
+                  f"frame=({frame.origin.x},{frame.origin.y},{frame.size.width})",
+                  flush=True)
+            if not item.isVisible() or frame.origin.x < 0:
+                # Force it back: clears any stale hidden state.
+                item.setVisible_(True)
+                recheck = rumps.Timer(self._recheck_visibility, 3)
+                recheck.start()
+                self._recheck_timer = recheck  # keep a ref so it fires
+        except Exception as e:
+            print(f"status item check failed: {e}", flush=True)
 
-    def _on_read_clicked(self, _):
-        self._on_read()
+    def _recheck_visibility(self, timer):
+        timer.stop()
+        try:
+            item = self._nsapp.nsstatusitem
+            frame = item.button().window().frame()
+            print(f"status item after force: visible={item.isVisible()} "
+                  f"frame=({frame.origin.x},{frame.origin.y})", flush=True)
+            if frame.origin.x < 0:
+                rumps.notification(
+                    "aloud is running — icon hidden",
+                    "",
+                    "macOS is keeping the aloud icon off the menu bar "
+                    "(usually lack of space). Open aloud.app again for the "
+                    "settings window. Hotkeys still work.",
+                    sound=False,
+                )
+        except Exception:
+            pass
 
-    def _on_stop_clicked(self, _):
-        self._on_stop()
+    # ── Menu callbacks ─────────────────────────────────────────────────────────
 
-    def _make_voice_cb(self, name: str):
-        def cb(item):
-            config.set("voice", name)
+    def _on_read(self, _):
+        self._do_read()
+
+    def _on_stop(self, _):
+        self._do_stop()
+
+    def _make_voice_cb(self, voice_id: str):
+        def cb(_):
+            previous = config.get("voice")
+            config.set("voice", voice_id)
             self._refresh()
+            # Switching between Kokoro and Qwen3 swaps models, which takes
+            # seconds (and a download the first time) — main.py runs it off
+            # the main thread and calls back with set_ready/set_error.
+            if self._on_voice_change and previous != voice_id:
+                self._on_voice_change()
         return cb
 
     def _make_speed_cb(self, speed: float):
-        def cb(item):
+        def cb(_):
             config.set("speed", speed)
             self._refresh()
         return cb
 
+    # ── Shortcut rebinding (press-to-capture) ──────────────────────────────────
+
+    def _on_rebind_read(self, _):
+        self._begin_capture("hotkey_read", self._hk_read_item)
+
+    def _on_rebind_stop(self, _):
+        self._begin_capture("hotkey_stop", self._hk_stop_item)
+
+    def _begin_capture(self, config_key: str, item: rumps.MenuItem):
+        if self._capturing:
+            hotkeys.cancel_capture()
+        self._capturing = config_key
+        item.title = "Press new shortcut…   ⎋ cancels"
+
+        def done(combo):
+            # called on a hotkeys thread — hop to main
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(self._finish_capture, config_key, combo)
+
+        hotkeys.capture_next(done)
+
+    def _finish_capture(self, config_key: str, combo: str | None):
+        self._capturing = None
+        if combo:
+            config.set(config_key, combo)
+            self._restart_hotkeys()
+            rumps.notification("aloud", "", f"Shortcut set to {hotkeys.pretty(combo)}",
+                               sound=False)
+        self._refresh()
+
+    def _on_captions_toggle(self, _):
+        from app import highlighter
+        enabled = not config.get("captions")
+        config.set("captions", enabled)
+        if not enabled:
+            highlighter.hide()
+        self._refresh()
+
+    # ── Login item ─────────────────────────────────────────────────────────────
+
+    def _on_login_toggle(self, _):
+        if _LAUNCH_AGENT.exists():
+            subprocess.run(["launchctl", "unload", str(_LAUNCH_AGENT)], check=False)
+            _LAUNCH_AGENT.unlink()
+        else:
+            _LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
+            _LAUNCH_AGENT.write_text(_plist())
+            subprocess.run(["launchctl", "load", str(_LAUNCH_AGENT)], check=False)
+        self._refresh()
+
+    # ── Refresh ────────────────────────────────────────────────────────────────
+
     def _refresh(self):
-        for name, label in VOICES:
-            self.menu["Voice"][label].state = name == config.get("voice")
-        for speed in SPEEDS:
-            self.menu["Speed"][f"{speed}×"].state = (
-                abs(speed - config.get("speed")) < 1e-6)
+        cur_voice = config.get("voice")
+        cur_speed = config.get("speed")
+        hk_read = config.get("hotkey_read")
+        hk_stop = config.get("hotkey_stop")
+
+        for voice_id, item in self._voice_items.items():
+            item.state = 1 if voice_id == cur_voice else 0
+        for speed, item in self._speed_items.items():
+            item.state = 1 if speed == cur_speed else 0
+
+        self._read_item.title = f"Read Selection   {hotkeys.pretty(hk_read)}"
+        self._stop_item.title = f"Stop   {hotkeys.pretty(hk_stop)}"
+        self._hk_read_item.title = f"Read Selection…   {hotkeys.pretty(hk_read)}"
+        self._hk_stop_item.title = f"Stop…   {hotkeys.pretty(hk_stop)}"
+        self._captions_item.state = 1 if config.get("captions") else 0
+        self._login_item.state = 1 if _LAUNCH_AGENT.exists() else 0

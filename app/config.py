@@ -9,12 +9,28 @@ from pathlib import Path
 _CONFIG_PATH = Path.home() / ".config" / "aloud" / "config.json"
 
 _DEFAULTS = {
-    # Kokoro v1.0's only A-grade voice.
-    "voice":        "af_heart",
+    # "<engine>:<voice>" — see app/tts.py. Kokoro v1.0's only A-grade voice.
+    "voice":        "kokoro:af_heart",
     "speed":        1.1,
     "hotkey_read":  "<ctrl>+<shift>+r",
     "hotkey_stop":  "<ctrl>+<shift>+.",
     "captions":     True,
+    # Qwen3-TTS only, not surfaced in the UI. The 1.7B model is the most
+    # natural one that fits comfortably in RAM; swap in
+    # "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit" to halve the
+    # memory. qwen_language must name the language of the text being read
+    # (Qwen3-TTS speakers are cross-lingual); qwen_instruct is a free-form
+    # style direction such as "Read calmly, like an audiobook narrator."
+    "qwen_model":    "",
+    "qwen_language": "English",
+    "qwen_instruct": "",
+    # Sampling temperature. 0.9 is the model's own default; at 0.6 decoding
+    # goes effectively greedy, so re-reading the same text sounds identical
+    # (measured: byte-identical across runs) at some cost in liveliness.
+    # It does NOT reduce pitch drift between separate generations — only
+    # synthesizing more text per call does that, which player._merge_spans
+    # handles.
+    "qwen_temperature": 0.9,
 }
 
 _state: dict = {}
@@ -29,6 +45,10 @@ def load() -> dict:
             _state = dict(_DEFAULTS)
     else:
         _state = dict(_DEFAULTS)
+    # Configs written before the engine split hold a bare Kokoro voice id.
+    voice = _state.get("voice", "")
+    if voice and ":" not in voice:
+        _state["voice"] = f"kokoro:{voice}"
     return _state
 
 
