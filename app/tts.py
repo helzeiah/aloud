@@ -16,14 +16,25 @@ Voices are namespaced "<engine>:<name>" — "kokoro:af_heart", "qwen3:ryan" —
 so a single menu selection picks the engine and the voice together. Bare
 names are read as Kokoro's, which is what pre-existing configs contain.
 
-One synthesis at a time, enforced by _lock. Kokoro needs it: misaki (its
-G2P) runs a spaCy/thinc model, and thinc's blis kernels segfault when two
-inferences overlap. The producer-consumer player only ever asks for one.
+EVERY MLX call happens on `_mlx_worker`, one permanent daemon thread, and
+callers block on the result. See "the second segfault" in CLAUDE.md: MLX
+keeps a thread-local compiler cache whose destructor frees Python objects
+without holding the GIL, so a thread that runs Qwen3 inference and then
+exits takes the whole process down with it (EXC_BAD_ACCESS in
+`CompilerCache::~CompilerCache` under `_pthread_tsd_cleanup`). The player
+spawns a fresh synth thread per request, which armed that crash on every
+read. A thread that never exits never runs the destructor.
+
+That single worker also gives us mutual exclusion for free, which Kokoro
+needs: misaki (its G2P) runs a spaCy/thinc model, and thinc's blis kernels
+segfault when two inferences overlap. One synthesis at a time is all the
+producer-consumer player asks for anyway.
 
 Only one engine stays resident. Switching to Qwen3 drops Kokoro and vice
 versa, so an idle menu bar app is never holding 3 GB it isn't using.
 """
 
+import queue
 import threading
 import time
 
@@ -43,8 +54,48 @@ _ready = threading.Event()
 _engine: str | None = None      # which engine _model holds
 _model = None
 
-# One synthesis (or load) at a time — see the module docstring.
-_lock = threading.RLock()
+# The one thread allowed to touch MLX. Never joined, never exits.
+_jobs: queue.Queue = queue.Queue()
+_worker: threading.Thread | None = None
+_worker_lock = threading.Lock()
+
+
+def _mlx_worker():
+    while True:
+        fn, box, done = _jobs.get()
+        try:
+            box.append((None, fn()))
+        except BaseException as e:      # noqa: BLE001 — re-raised in the caller
+            box.append((e, None))
+        finally:
+            done.set()
+
+
+def _start_worker():
+    global _worker
+    with _worker_lock:
+        if _worker is None:
+            _worker = threading.Thread(target=_mlx_worker, daemon=True, name="mlx")
+            _worker.start()
+
+
+def _on_mlx_thread(fn):
+    """Run `fn` on the MLX thread, blocking until it returns.
+
+    Exceptions are re-raised in the calling thread, so callers see ordinary
+    failures rather than a silently dead worker.
+    """
+    if threading.current_thread() is _worker:
+        return fn()                     # already there; hopping would deadlock
+
+    _start_worker()
+    box, done = [], threading.Event()
+    _jobs.put((fn, box, done))
+    done.wait()
+    error, value = box[0]
+    if error is not None:
+        raise error
+    return value
 
 
 class Speech:
@@ -121,8 +172,7 @@ def _do_ensure(voice: str | None):
 
 def ensure(voice: str | None = None):
     """Load + warm the engine that `voice` needs. Idempotent, thread-safe."""
-    with _lock:
-        _do_ensure(voice)
+    _on_mlx_thread(lambda: _do_ensure(voice))
 
 
 def _free_gpu_cache():
@@ -183,9 +233,12 @@ def generate(sentence: str) -> Speech:
     """Synthesize one sentence with the configured voice. Thread-safe."""
     engine, name = split_voice()
 
-    with _lock:
+    def job():
         # The voice can change between requests (menu or settings window); a
-        # cross-engine switch has to load here rather than mid-audio.
+        # cross-engine switch has to load here rather than mid-audio. Call
+        # _do_ensure directly — we are already on the MLX thread.
         if _engine != engine or _model is None:
             _do_ensure(f"{engine}:{name}")
-        return Speech(_synthesize(sentence, engine, name))
+        return _synthesize(sentence, engine, name)
+
+    return Speech(_on_mlx_thread(job))
