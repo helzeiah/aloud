@@ -49,6 +49,10 @@ QWEN3 = "qwen3"
 # mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit is ~1.8 GB resident.
 _QWEN_DEFAULT_REPO = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
 
+# Seconds of audio per streamed piece. Smaller gets the first piece out
+# sooner but pays the decoder's per-piece overhead more often.
+_STREAM_INTERVAL_S = 1.0
+
 _ready = threading.Event()
 
 _engine: str | None = None      # which engine _model holds
@@ -229,6 +233,38 @@ def _synthesize(sentence: str, engine: str, name: str):
                            speed=config.get("speed"), sample_rate=SR).audio
 
 
+def _synthesize_stream(sentence: str, engine: str, name: str,
+                       stop: threading.Event | None):
+    """Yield float32 pieces of one synthesis. MLX thread only.
+
+    Speed is applied through a single stateful Stretcher for the whole
+    sentence, so grain phase carries across pieces (see app/timescale.py).
+    """
+    import numpy as np
+
+    if engine != QWEN3:
+        yield _synthesize(sentence, engine, name)
+        return
+
+    stretcher = timescale.Stretcher(float(config.get("speed")))
+    for result in _model.generate_custom_voice(
+            text=sentence,
+            speaker=name,
+            language=config.get("qwen_language"),
+            instruct=config.get("qwen_instruct") or None,
+            temperature=float(config.get("qwen_temperature")),
+            stream=True,
+            streaming_interval=_STREAM_INTERVAL_S):
+        if stop is not None and stop.is_set():
+            return
+        piece = stretcher.feed(np.asarray(result.audio, dtype=np.float32).reshape(-1))
+        if piece.size:
+            yield piece
+    tail = stretcher.flush()
+    if tail.size:
+        yield tail
+
+
 def generate(sentence: str) -> Speech:
     """Synthesize one sentence with the configured voice. Thread-safe."""
     engine, name = split_voice()
@@ -242,3 +278,49 @@ def generate(sentence: str) -> Speech:
         return _synthesize(sentence, engine, name)
 
     return Speech(_on_mlx_thread(job))
+
+
+def supports_stream(engine: str | None = None) -> bool:
+    """True when stream() beats generate() to the first sample.
+
+    Kokoro synthesizes a whole sentence in ~a tenth of its duration, so
+    there is nothing to stream around; Qwen3 takes seconds.
+    """
+    return (engine or split_voice()[0]) == QWEN3
+
+
+def stream(sentence: str, stop: threading.Event | None = None):
+    """Yield float32 chunks of `sentence` as they are synthesized.
+
+    One generation, delivered in pieces — so prosody is exactly what a
+    whole-sentence call would produce, unlike splitting the text up. The
+    generator body runs on the MLX thread (see _on_mlx_thread); chunks cross
+    to the caller as plain numpy through a bounded queue, which also applies
+    backpressure so a slow consumer can't run the synthesizer ahead into
+    unbounded memory.
+    """
+    engine, name = split_voice()
+    chunks: queue.Queue = queue.Queue(maxsize=4)
+    _DONE = object()
+
+    def job():
+        try:
+            if _engine != engine or _model is None:
+                _do_ensure(f"{engine}:{name}")
+            for piece in _synthesize_stream(sentence, engine, name, stop):
+                chunks.put(piece)
+        except BaseException as e:      # noqa: BLE001 — re-raised in the caller
+            chunks.put(e)
+        finally:
+            chunks.put(_DONE)
+
+    _start_worker()
+    _jobs.put((job, [], threading.Event()))   # fire and forget; we drain `chunks`
+
+    while True:
+        item = chunks.get()
+        if item is _DONE:
+            return
+        if isinstance(item, BaseException):
+            raise item
+        yield item
