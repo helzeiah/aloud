@@ -76,3 +76,91 @@ def stretch(audio: np.ndarray, rate: float) -> np.ndarray:
     if peak > 1.0:                           # overlap-add can nudge past full scale
         out /= peak
     return out
+
+
+class Stretcher:
+    """Incremental `stretch()`: feed input chunks, get output chunks back.
+
+    Each grain contributes exactly `_FRAME/2` finished output samples (Hann
+    at 50% overlap), so `feed()` emits whole grains and holds the half-grain
+    tail back until the next one arrives to overlap-add onto it. `flush()`
+    releases that tail.
+
+    Absolute sample indices are used throughout, with `_origin` tracking how
+    much of the input has been trimmed away, so a long sentence doesn't grow
+    the buffer without bound.
+    """
+
+    def __init__(self, rate: float):
+        self.rate = rate
+        self.bypass = abs(rate - 1.0) < 0.01
+        self._hop_out = _FRAME // 2
+        self._hop_in = max(1, int(round(self._hop_out * rate)))
+        self._win = np.hanning(_FRAME).astype(np.float32)
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._origin = 0     # absolute index of _buf[0]
+        self._read = 0       # absolute index of the next grain
+        self._nominal = 0    # where that grain would sit with no similarity search
+        self._tail = np.zeros(self._hop_out, dtype=np.float32)
+
+    def feed(self, audio: np.ndarray) -> np.ndarray:
+        if self.bypass:
+            return np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
+        x = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
+        self._buf = np.concatenate([self._buf, x]) if self._buf.size else x
+        return self._emit()
+
+    def flush(self) -> np.ndarray:
+        """Emit what's left, including the final half-grain tail."""
+        if self.bypass:
+            return np.zeros(0, dtype=np.float32)
+        out = self._emit(final=True)
+        tail, self._tail = self._tail, np.zeros(self._hop_out, dtype=np.float32)
+        return np.concatenate([out, tail])
+
+    def _end(self) -> int:
+        return self._origin + len(self._buf)
+
+    def _at(self, lo: int, length: int) -> np.ndarray:
+        i = lo - self._origin
+        return self._buf[i:i + length]
+
+    def _emit(self, final: bool = False) -> np.ndarray:
+        pieces = []
+        while True:
+            # Need the grain itself, plus (unless we're finishing) enough
+            # lookahead to place the *next* one before committing to this one.
+            if self._read + _FRAME > self._end():
+                break
+            nominal_next = self._nominal + self._hop_in
+            lookahead = nominal_next + _SEARCH + _FRAME
+            if not final and lookahead > self._end():
+                break
+
+            grain = self._at(self._read, _FRAME) * self._win
+            pieces.append(self._tail + grain[:self._hop_out])
+            self._tail = grain[self._hop_out:].copy()
+
+            self._read = self._next_read(nominal_next)
+            self._nominal = nominal_next
+
+            # Everything before the next grain (minus its search slack) is done.
+            keep_from = min(self._read, nominal_next - _SEARCH)
+            trim = max(0, keep_from - self._origin)
+            if trim > _FRAME:
+                self._buf = self._buf[trim:]
+                self._origin += trim
+
+        return np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
+
+    def _next_read(self, nominal_next: int) -> int:
+        """Offset within ±_SEARCH of `nominal_next` that best continues this grain."""
+        ref_at = self._read + self._hop_out
+        lo = max(self._origin, nominal_next - _SEARCH)
+        hi = min(self._end() - _FRAME, nominal_next + _SEARCH)
+        if ref_at + _FRAME > self._end() or hi <= lo:
+            return max(lo, min(nominal_next, self._end() - _FRAME))
+        ref = self._at(ref_at, _FRAME)
+        cands = np.lib.stride_tricks.sliding_window_view(
+            self._at(lo, hi - lo + _FRAME), _FRAME)
+        return lo + int(np.argmax(cands @ ref))
