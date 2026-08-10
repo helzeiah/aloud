@@ -428,7 +428,7 @@ def _worker():
                 _on_done()
 
 
-_BLOCK_CHARS = 250   # one or two sentences of a typical paragraph
+_BLOCK_CHARS = 700   # ~45 s of speech; well inside Qwen3's 4096-token budget
 
 
 def _merge_spans(text: str, spans: list, limit: int = _BLOCK_CHARS) -> list:
