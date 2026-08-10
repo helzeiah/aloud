@@ -79,7 +79,7 @@ _LEAD_IN_S = 0.20    # silence before first speech on a fresh open: amp wake tra
 _FADE_S = 0.010
 _FADE_N = int(_FADE_S * 24000)   # tts.SR; module constant so produce() can hold back exactly one fade
 _CHUNK = 1024        # ~43ms at 24kHz; granularity of stop checks + word timing
-_IDLE_CLOSE_S = 30   # close the warm stream after this many seconds idle (AirPods battery / lock)
+_IDLE_CLOSE_S = 60   # close the warm stream after this many seconds idle (AirPods battery / lock)
 
 _q: "queue.Queue[_Request]" = queue.Queue()
 _current: "_Request | None" = None
