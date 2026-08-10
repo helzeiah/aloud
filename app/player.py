@@ -94,7 +94,9 @@ _stream_lock = threading.Lock()
 _warm_stream: "sd.OutputStream | None" = None   # cached open stream, or None
 _warm_device: "str | None" = None               # device name the stream is open on
 _idle_timer: "threading.Timer | None" = None    # fires _close_idle_stream after inactivity
-_streams_in_use = 0     # streams currently owned by an in-flight request
+_streams_in_use = 0     # streams checked out by in-flight requests. Overlapping
+                        # reads mean a stream can be playing while it is NOT in
+                        # _warm_stream, and _refresh_devices() would invalidate it.
 
 # Serializes sd._terminate()/_initialize() calls: two concurrent reinits
 # (e.g. two requests racing on a device change) would crash PortAudio.
@@ -320,13 +322,24 @@ def _acquire_warm_stream() -> "tuple[sd.OutputStream, bool]":
                 _warm_device = None
                 _refresh_devices()
             else:
-                # Reuse: amp already awake, no lead-in needed.
+                # Reuse: amp already awake, no lead-in needed.  Don't reinit —
+                # that would destroy this very stream.
+                #
+                # Check it OUT of the cache: a second read arriving while the
+                # first still plays would otherwise be handed this same
+                # object, and whichever request ends first closes it under
+                # the other ("Stream is stopped", PaErrorCode -9983).
+                owned, _warm_stream = _warm_stream, None
                 _streams_in_use += 1
-                return _warm_stream, False
+                return owned, False
 
         else:
             # No cached stream — reinit PortAudio to pick up AirPods etc.
-            _refresh_devices()
+            # Only safe while nothing else holds an open stream: the reinit
+            # destroys every open stream pointer, and a checked-out stream is
+            # not in _warm_stream to be seen here.
+            if _streams_in_use == 0:
+                _refresh_devices()
 
         # Open a fresh stream; amp may be cold → caller adds lead-in silence.
         current_device = _current_default_device_name()
