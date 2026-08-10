@@ -298,29 +298,64 @@ def stream(sentence: str, stop: threading.Event | None = None):
     to the caller as plain numpy through a bounded queue, which also applies
     backpressure so a slow consumer can't run the synthesizer ahead into
     unbounded memory.
+
+    NOTHING here may block the MLX thread indefinitely. A second read
+    preempts the first, whose consumer then abandons this generator with the
+    queue full — an unguarded put() would park the MLX thread forever and
+    every later read would queue behind it, leaving the app alive but mute.
+    So both the pieces and the end-of-stream marker go out through offer(),
+    which gives up the moment nobody is listening, and closing the generator
+    (`stop`, GeneratorExit, or an exception in the caller) sets `cancelled`.
     """
     engine, name = split_voice()
     chunks: queue.Queue = queue.Queue(maxsize=4)
-    _DONE = object()
+    cancelled = threading.Event()
+    finished = threading.Event()
+
+    def abandoned() -> bool:
+        return cancelled.is_set() or (stop is not None and stop.is_set())
+
+    def offer(item) -> bool:
+        """Hand `item` to the consumer; False once nobody is listening."""
+        while not abandoned():
+            try:
+                chunks.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def job():
         try:
             if _engine != engine or _model is None:
                 _do_ensure(f"{engine}:{name}")
             for piece in _synthesize_stream(sentence, engine, name, stop):
-                chunks.put(piece)
+                if not offer(piece):
+                    return
         except BaseException as e:      # noqa: BLE001 — re-raised in the caller
-            chunks.put(e)
+            offer(e)
         finally:
-            chunks.put(_DONE)
+            # End-of-stream is an Event, not a queue sentinel: a sentinel
+            # cannot be delivered when the queue is full, and dropping it
+            # would leave the consumer blocked on get() forever — the
+            # producer-side mirror of the wedge this whole dance avoids.
+            finished.set()
 
     _start_worker()
     _jobs.put((job, [], threading.Event()))   # fire and forget; we drain `chunks`
 
-    while True:
-        item = chunks.get()
-        if item is _DONE:
-            return
-        if isinstance(item, BaseException):
-            raise item
-        yield item
+    try:
+        while True:
+            try:
+                item = chunks.get(timeout=0.1)
+            except queue.Empty:
+                if finished.is_set():
+                    return          # job done and everything drained
+                continue
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        # Reached on GeneratorExit too, i.e. whenever the caller stops
+        # iterating early — that is the signal to release the MLX thread.
+        cancelled.set()
