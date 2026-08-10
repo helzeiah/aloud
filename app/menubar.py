@@ -123,7 +123,8 @@ _STATUS_KEY = "Loading voice model…"   # menu dict key; the shown title varies
 
 class AloudApp(rumps.App):
     def __init__(self, on_read: Callable, on_stop: Callable,
-                 restart_hotkeys_fn: Callable, on_voice_change: Callable = None):
+                 restart_hotkeys_fn: Callable, open_settings_fn: Callable = None,
+                 on_voice_change: Callable = None):
         self._icons = icons.render_all()
         super().__init__(
             "aloud",
@@ -135,6 +136,7 @@ class AloudApp(rumps.App):
         self._do_read = on_read
         self._do_stop = on_stop
         self._restart_hotkeys = restart_hotkeys_fn
+        self._open_settings = open_settings_fn
         self._on_voice_change = on_voice_change
         self._pulse_on = True
         self._has_error = False
@@ -184,6 +186,7 @@ class AloudApp(rumps.App):
             shortcut_menu,
             None,
             self._login_item,
+            rumps.MenuItem("Settings…", callback=self._on_open_settings),
             None,
             rumps.MenuItem("Quit aloud", callback=rumps.quit_application),
         ]
@@ -284,6 +287,10 @@ class AloudApp(rumps.App):
             pass
 
     # ── Menu callbacks ─────────────────────────────────────────────────────────
+
+    def _on_open_settings(self, _):
+        if self._open_settings:
+            self._open_settings()
 
     def _on_read(self, _):
         self._do_read()
