@@ -1,0 +1,245 @@
+# aloud — macOS menu bar text-to-speech app
+
+Select text anywhere, press ⌃⇧R, hear it read aloud by local AI TTS
+(Kokoro-82M for speed or Qwen3-TTS for quality, both via MLX on Apple
+Silicon). No internet needed after first run.
+
+## Run
+- `.venv/bin/python -m app.main` (terminal), or double-click `aloud.app`.
+- First run from a new launcher (Terminal vs aloud.app) needs a one-time
+  Accessibility grant: System Settings → Privacy & Security → Accessibility.
+  The app prompts automatically and shows a ⚠️ row in its menu until granted.
+- Logs from aloud.app launches: `~/Library/Logs/aloud.log`.
+
+## Architecture (app/)
+- `main.py` — entry point. Sets `BLIS_NUM_THREADS=1` **before any imports**
+  (see "segfault" below). Menu bar appears instantly; the ~4s model load runs
+  on a background thread. Single-instance via fcntl lock. All UI mutations
+  from worker threads go through `AppHelper.callAfter` (rumps/AppKit is not
+  thread-safe; `rumps.Timer` started off-main never fires).
+- `hotkeys.py` — global hotkeys via a raw Quartz CGEventTap (not pynput).
+  Matched events are **consumed**, so ⌃⇧R doesn't also hit the frontmost
+  app's binding (Chrome hard-reload used to eat the selection). Also does
+  press-to-capture for rebinding. Keymaps are built by translating keycodes
+  through the active layout using a PRIVATE CGEventSource — a None source
+  consults session modifier state, which can hold latched modifiers (e.g.
+  from synthetic events); then every keycode translates to a control char,
+  no binding parses, and hotkeys are silently dead. Zeroing event flags is
+  not sufficient.
+- `capture.py` — priority: AX selected text (~3ms native apps) → AX
+  read-from-cursor (element value + selected-text-range when nothing is
+  selected) → synthetic Cmd+C + NSPasteboard changeCount polling (~80-100ms,
+  Chrome/Safari). A copy only counts if changeCount actually changed —
+  never read stale clipboard content. Returns Capture(text, element, base):
+  the AX element and UTF-16 offset let the highlighter map words back to
+  screen positions.
+- `split.py` — regex sentence splitter (replaced spaCy, see below). Only
+  blank lines and list markers end a block; a bare newline is a soft wrap
+  (PDF/e-reader copy-paste breaks lines mid-sentence, and splitting there
+  read fragments like "...deemed the" with full-stop prosody). Sentence
+  spans may therefore span newlines; consumers re-join them word by word.
+  `is_hard_break()` is the shared paragraph test, also used by player.
+- `tts.py` — two interchangeable engines behind one interface, both on
+  Apple MLX (Metal GPU, no torch in the runtime path). `kokoro` =
+  Kokoro-82M **v1.0** via kokoro-mlx (`mlx-community/Kokoro-82M-bf16`);
+  language is inferred from the voice prefix, so no `language=` is passed.
+  `qwen3` = Qwen3-TTS CustomVoice 1.7B via mlx-audio. Voices are namespaced
+  `engine:name`; bare names mean Kokoro (pre-1.2 configs). `generate()` and
+  engine loading share one process-wide RLock. Only one engine stays
+  resident — switching drops the other and calls `mx.clear_cache()`.
+  `stream()` yields pieces of one generation (Qwen3 only, per
+  `supports_stream()`); the generator body runs on the MLX thread and pieces
+  cross to the caller as numpy through a bounded queue. Pass the request's
+  stop Event or an abandoned request wedges the MLX thread on a queue nobody
+  drains.
+- `timescale.py` — WSOLA time-stretch. Kokoro re-times natively via
+  `speed=`; Qwen3-TTS has no speed knob at all, so the Speed menu would be
+  dead for it. Resampling would shift pitch, hence overlap-add with a
+  similarity search instead. `Stretcher` is the incremental form used for
+  streamed audio: grain phase and the overlap tail carry across pieces.
+  Stretching each piece independently restarts the phase and clicks.
+- `player.py` — one permanent worker thread; each request carries its own
+  stop Event so a new request can't race the old producer. Sentence N+1 is
+  synthesized while N plays (producer-consumer, gap-free). Queue items are
+  `_Piece`: a whole sentence, or one streamed piece of one. Only the piece
+  that opens a sentence carries `words` (so the sentence is announced once),
+  and fades apply only at real sentence edges — fading every piece would dip
+  wherever the synthesizer happened to break. The closing fade needs the
+  last samples, which are only known when the stream ends, so produce()
+  holds back exactly one fade's worth (10 ms); holding back a whole piece
+  would delay first audio until the second piece was ready. The stream is
+  kept warm between requests (idle-close after 60 s) so consecutive reads
+  in a session reuse the already-open CoreAudio stream and start in < 10 ms
+  instead of paying a fresh-open cost every time (~40-150 ms warm device,
+  ~3 s AirPods cold). The 200 ms silence lead-in (absorbs the amp wake
+  transient) is written only on genuine fresh opens — reusing a warm stream
+  skips it because the amp is already awake. 10 ms fades on each sentence
+  kill boundary clicks. Stream open runs concurrently with the synth thread
+  (background thread) so Bluetooth wake (~3 s) overlaps synthesis (~0.5 s)
+  instead of serializing. Chunked writes give a sample-accurate playhead
+  for per-word callbacks. The stream must never underrun mid-request: after
+  an underrun PortAudio swallows the start of the next write (clips the
+  first phoneme — was audible as "first letter cut off" on long sentences).
+  Gap-filler silence is fed whenever the synthesizer falls behind. After
+  stop(), the dead stream is closed and no background thread is started —
+  the audio device is still warm (was playing moments ago), so the next
+  read reopens in ~40-150 ms rather than the ~3 s cold cost. Device-follow: `_refresh_devices()` + device
+  name comparison before reuse detects AirPods/speaker switches; mismatched
+  device closes the cached stream and opens on the new one. `_open_stream()`
+  additionally retries with a reinit if opening still fails (-9986). Timing
+  is logged as "request→audible N ms (stream: reused|fresh)" — measured
+  from player.request() to the moment first non-silence audio reaches the
+  stream.
+- `highlighter.py` — coordinator thread for speech highlighting. Per
+  sentence picks in-place highlighting when possible, else the caption
+  panel. Owns all AX geometry queries on its own thread (they take tens of
+  ms in Word and must NEVER run in the player's audio write loop — that
+  starved the stream and lagged highlights ~1s). Coalesces backlogged word
+  events. Toggle: menu "Highlight While Speaking" / config key `captions`.
+- `inplace.py` — paints yellow word tints + orange current-word highlight
+  directly over the source app's text, via AXBoundsForRange (UTF-16 ranges!)
+  on a transparent click-through full-screen panel. Re-queries rects per
+  word so highlights follow scrolling. Works in any app with real AX text
+  support (Word, TextEdit, Notes, native fields).
+- `overlay.py` — Live Captions-style floating panel fallback
+  (non-activating, click-through, frosted NSVisualEffectView): sentence
+  text with the current word highlighted. Rounded corners REQUIRE
+  setMaskImage_ — the vibrancy backdrop ignores layer cornerRadius (you get
+  a square box behind the corners). Word timing in both modes is estimated
+  char-proportionally; Kokoro doesn't expose per-word durations.
+- `menubar.py` — rumps UI: SF Symbol template icons (rendered to PNG by
+  `icons.py`, pulses while speaking), native checkmarks, ⌃⇧R-style shortcut
+  labels, press-to-capture rebinding, Start at Login (LaunchAgent plist).
+
+## Voices & engines
+`menubar.VOICE_GROUPS` is the single source of truth for both engines: 41
+Kokoro voices (20 US, 8 UK, 13 other-language) plus Qwen3-TTS's 9 preset
+speakers, best-first inside each group, Kokoro's labelled with upstream's
+quality grade. `VOICES` is the flat flattening of it; the menu builds one
+submenu per group, the settings popup one disabled header row per group (so
+a row's index is NOT a `VOICES` index — the namespaced voice id rides on the
+item's `representedObject`). Picking a voice picks the engine with it;
+main.py's `on_voice_change` reloads off the main thread when the engine
+actually differs, and the menu says "Downloading…" rather than looking hung
+during Qwen3's ~2 GB first fetch.
+
+Measured on an M3 Pro (18 GB), first sentence → RTF → resident:
+Kokoro 225 ms → 0.085 → 0.33 GB; Qwen3 1.7B-8bit 1.3 s → 0.48 → 3.1 GB.
+Kokoro stays the default because only time-to-first-word is user-visible
+(RTF < 1 means the producer stays ahead from sentence two on).
+
+**Never split below a sentence, and for Qwen3 don't split at sentences
+either.** Splitting a long opening sentence at a comma was tried to cut
+time-to-first-word and rejected: an autoregressive model restarts its
+prosody at every call, so a mid-sentence break is audible as a reset.
+Streaming solves that without the cost — `tts.stream()` is *one* generation
+delivered in ~1 s pieces, so prosody is exactly what the unstreamed call
+produces. On a long sentence that moved request→audible from ~6.9 s to
+~0.55 s (warm stream); pieces arrive every ~0.48 s carrying ~0.87 s of
+audio, so playback never starves.
+
+Because streaming makes latency independent of unit size, `_merge_spans()`
+then groups sentences into ~700-char blocks for Qwen3. The register is
+re-derived per call, so per-sentence synthesis makes pitch wander between
+sentences: measured 33.6 Hz mean drift across a paragraph (73.6 Hz worst
+trial) versus 11.8 Hz when it is one generation. Paragraph breaks (blank
+line or list marker, per `split.is_hard_break()`) stay hard boundaries; a
+bare newline does not. Kokoro keeps synthesizing sentence by sentence — it
+has a fixed style vector, so it doesn't drift, and whole-sentence audio is what
+per-word highlighting needs.
+
+Kokoro's Japanese (`jf_`/`jm_`) and Chinese (`zf_`/`zm_`) voices are omitted
+because misaki's G2P for them needs `pyopenjtalk` / `jieba` + `pypinyin`,
+which aren't installed — selecting one would raise `ModuleNotFoundError`
+mid-read. Qwen3's Japanese/Korean/Chinese speakers have no such problem
+(its G2P is built in) and are listed.
+
+## The segfault that killed v1 (do not reintroduce)
+Kokoro's G2P (misaki) runs a spaCy/thinc model inside **every** `generate()`
+call, and v1 also ran its own spaCy sentence splitter on another thread.
+thinc's blis kernels segfault (`bli_saxpyv_ex`, EXC_BAD_ACCESS) when two
+inferences run concurrently. Three guards now prevent this:
+1. no spaCy of our own (regex splitter),
+2. `tts.generate()` lock — only one synthesis at a time,
+3. `BLIS_NUM_THREADS=1` env var set before thinc loads.
+
+## The second segfault: MLX + short-lived threads (do not reintroduce)
+MLX keeps a **thread-local** compiler cache. Its destructor runs from
+`_pthread_tsd_cleanup` when a thread exits and frees Python objects without
+holding the GIL → `EXC_BAD_ACCESS` in `CompilerCache::~CompilerCache`,
+killing the process. Qwen3 inference populates that cache, so a thread that
+synthesizes once and then exits is a guaranteed crash — which is what
+`player.produce()`'s per-request `synth` thread did: the first clause played,
+then the app died mid-read. Kokoro never tripped it (it evidently doesn't
+populate the cache), so this only appeared with the second engine.
+
+Guard: `tts._on_mlx_thread()` runs **every** MLX call — loading, warmup and
+synthesis — on one permanent daemon thread that never exits, with callers
+blocking on the result. Never call MLX directly from a thread that will
+finish. The thread is a daemon and is never joined on purpose: daemon
+threads are killed at process exit without running TLS destructors, so quit
+stays clean too.
+
+## Overlapping reads (⌃⇧R twice) — three ways this deadlocks
+Streaming made the second read arrive while the first is still generating
+*and* still writing audio, which turned three latent hazards into live bugs.
+All three present identically: app alive, menu responsive, no sound ever
+again, nothing in the log but "read hotkey: captured N chars".
+
+1. **MLX thread parked on a full queue.** `tts.stream()`'s job must never
+   block indefinitely handing pieces over: the preempted request's consumer
+   abandons the queue while full. Everything goes through `offer()`, which
+   gives up once `cancelled`/`stop` is set, and closing the generator sets
+   `cancelled` (that's what the `finally` around the yield loop is for).
+2. **Consumer parked waiting for an end-of-stream that was dropped.** The
+   mirror image, and the bug introduced by fixing #1 with a `put_nowait`
+   sentinel: a full queue means the sentinel never lands. End-of-stream is
+   the `finished` Event, and the consumer polls with a timeout — an Event
+   cannot be lost.
+3. **PortAudio reinitialized under a live stream.** `_refresh_devices()`
+   (terminate+initialize) destroys EVERY open stream pointer, and
+   `_open_stream()` calls it on a failed open. With two reads in flight that
+   kills the playing request's writes (-9986/-9983). It now no-ops while
+   `_streams_in_use > 0`, and `_acquire_warm_stream()` checks the stream
+   *out* of `_warm_stream` so two requests can never own the same one.
+
+Regression test: scratchpad `preempt.py` — three bursts of four overlapping
+reads, then a normal read that must finish, and `tts.generate()` must still
+answer afterwards. `faulthandler.dump_traceback_later()` is the tool that
+found #2: it showed the producer on `chunks.get()` with the MLX worker idle.
+
+## Menu bar icon & launcher (macOS 26 gotcha)
+Running the app DIRECTLY inside a LaunchServices script-bundle launch
+leaves the NSStatusItem unplaced (window parked at (0,0)/off-screen,
+isVisible misleadingly True) — the icon never appears. Plain process
+launches (terminal/nohup) place it fine. Therefore
+aloud.app/Contents/MacOS/aloud SPAWNS the app detached (nohup …&) and
+exits; do not change it back to `exec`. Diagnosis tools: the app logs
+"status item: …" ~6s after launch; query AXExtrasMenuBar children
+positions externally.
+
+## Settings window (app/settings.py)
+Opening aloud.app while an instance is running posts the distributed
+notification com.helzeiah.aloud.showSettings; the live instance opens a
+settings window (also via menu "Settings…") mirroring all menu
+customization + a "Quit aloud" button that stops the process. Closing the
+window keeps aloud running (it just hides; releasedWhenClosed=False).
+
+## Config
+`~/.config/aloud/config.json` — voice / speed / hotkey_read /
+hotkey_stop. Hotkey format `"<ctrl>+<shift>+r"`. Voice is `engine:name`.
+All editable from the menu. Four Qwen3-only keys are file-only:
+`qwen_model` (swap in the 0.6B-4bit repo to halve memory), `qwen_language`
+(must name the language of the text being read), `qwen_instruct` (free-form
+style direction, e.g. "Read calmly, like an audiobook narrator"), and
+`qwen_temperature` (0.9 = model default; 0.6 decodes effectively greedily,
+making a re-read of the same text byte-identical — it does *not* fix
+cross-generation pitch drift, only bigger blocks do).
+
+## Misc
+- `prototype.py` (original single-file MVP) and `benchmark.py` are reference
+  only; they are not part of the app.
+- `aloud.app` is a shell-script bundle with absolute paths — personal use
+  only, can't be notarized/distributed as-is.
+- PortAudio prints `PaMacCore err='-50'` to stderr when speech is
+  interrupted mid-stream; it's harmless noise.
