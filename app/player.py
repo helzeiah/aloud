@@ -71,7 +71,7 @@ import numpy as np
 import sounddevice as sd
 
 from app import tts
-from app.split import split_spans
+from app.split import is_hard_break, split_spans
 
 _WORD = re.compile(r"\S+")
 
@@ -454,14 +454,16 @@ def _merge_spans(text: str, spans: list, limit: int = _BLOCK_CHARS) -> list:
     existed to get audio started sooner, and streaming does that now, so the
     units can be as large as the model comfortably handles.
 
-    Line breaks stay hard boundaries: a new paragraph deserves a fresh start,
-    and split_spans() already treats them that way.
+    Paragraph breaks stay hard boundaries: a new paragraph deserves a fresh
+    start, and split_spans() already treats them that way. A bare newline is
+    not one — hard-wrapped text (PDF copy-paste) has them mid-sentence.
     """
     blocks: list[tuple[int, int]] = []
     for start, end in spans:
         if blocks:
             block_start, block_end = blocks[-1]
-            if end - block_start <= limit and "\n" not in text[block_end:start]:
+            if (end - block_start <= limit
+                    and not is_hard_break(text, block_end, start)):
                 blocks[-1] = (block_start, end)
                 continue
         blocks.append((start, end))
