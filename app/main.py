@@ -25,7 +25,7 @@ from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOp
 from Foundation import NSDistributedNotificationCenter, NSObject
 from PyObjCTools import AppHelper
 
-from app import capture, config, highlighter, hotkeys, login, player, settings, tts
+from app import capture, config, highlighter, hotkeys, island, login, player, settings, tts
 from app.menubar import AloudApp
 
 _SHOW_SETTINGS_NOTE = "com.helzeiah.aloud.showSettings"
@@ -71,6 +71,63 @@ def apply_bindings():
         config.get("hotkey_read"): do_read,
         config.get("hotkey_stop"): do_stop,
     })
+
+
+# ── aloud:// URLs (Dynamic Island) ─────────────────────────────────────────────
+# The island's buttons are links (App Intents need an Apple developer team):
+#   aloud://toggle | pause | resume | prev | next | stop | island
+# plus aloud://read?text=… to read any text, for scripts and Shortcuts.
+# Opening a link brings aloud forward; island.hand_back() returns the focus.
+
+_GURL = int.from_bytes(b"GURL", "big")        # kInternetEventClass == kAEGetURL
+_DIRECT_OBJECT = int.from_bytes(b"----", "big")
+_url_handler = None
+
+
+def handle_url(url: str):
+    from urllib.parse import parse_qs, urlparse
+    u = urlparse(url)
+    action = (u.netloc or u.path.lstrip("/")).lower()
+    print(f"url: {action}", flush=True)
+    if action == "read":
+        text = parse_qs(u.query).get("text", [""])[0]
+        if not tts.is_ready():
+            rumps.notification("aloud", "", "Still loading the voice model…", sound=False)
+        elif text.strip():
+            player.request(text)
+    elif action == "toggle":
+        player.toggle_pause()
+    elif action == "pause":
+        player.pause()
+    elif action == "resume":
+        player.resume()
+    elif action in ("prev", "previous"):
+        player.skip(-1)
+    elif action == "next":
+        player.skip(+1)
+    elif action == "stop":
+        player.stop()
+    island.hand_back()
+
+
+def _install_url_handler():
+    """Register for aloud:// links. Done before the run loop starts (a link
+    that launched aloud is delivered right after launch) and again once it
+    has started, in case AppKit's own launch setup replaced the handler."""
+    global _url_handler
+    from Foundation import NSAppleEventManager
+
+    class _URLHandler(NSObject):
+        def handleURL_withReply_(self, event, _reply):
+            url = event.paramDescriptorForKeyword_(_DIRECT_OBJECT).stringValue()
+            if url:
+                handle_url(str(url))
+
+    if _url_handler is None:
+        _url_handler = _URLHandler.alloc().init()
+    NSAppleEventManager.sharedAppleEventManager() \
+        .setEventHandler_andSelector_forEventClass_andEventID_(
+            _url_handler, "handleURL:withReply:", _GURL, _GURL)
 
 
 # ── Startup ────────────────────────────────────────────────────────────────────
@@ -168,6 +225,9 @@ def main():
         on_sentence=highlighter.sentence,
         on_word=highlighter.word,
     )
+    island.init()
+    _install_url_handler()
+    AppHelper.callAfter(_install_url_handler)
 
     _app = AloudApp(on_read=do_read, on_stop=do_stop,
                      restart_hotkeys_fn=apply_bindings,

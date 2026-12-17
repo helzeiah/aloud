@@ -32,6 +32,17 @@
 	<string>© 2026 helzeiah. MIT License.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>aloud reads the text you select and listens for its keyboard shortcut. Both need Accessibility access.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.helzeiah.aloud</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aloud</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>aloud copies the selection in apps that don't expose it to Accessibility.</string>
 </dict>

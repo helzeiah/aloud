@@ -90,6 +90,21 @@ Silicon). No internet needed after first run.
   is logged as "request→audible N ms (stream: reused|fresh)" — measured
   from player.request() to the moment first non-silence audio reaches the
   stream.
+  Controls: `pause()`/`resume()`/`toggle_pause()` fade out over 10 ms and
+  then keep writing silence (never stop writing: an underrun clips the next
+  phoneme), and fade back in. A paused read still fills the producer queue,
+  and then holds the MLX thread until resume or stop. `skip(±1)` is a new
+  request for the rest of the text that shares the read's `_Session`, so it
+  goes through the normal preemption path (all three deadlock guards apply).
+  Previous restarts the current sentence once more than 2 s of it has
+  played. A skip opens a fresh stream, because the old request still owns
+  the warm one: ~0.6 s. `state()` gives "idle"/"playing"/"paused";
+  `level()` is a 0..1 smoothed RMS for the menu bar. `add_listener(fn)`
+  receives start/sentence/pause/resume/end/replaced/stop events with
+  sentence N of M, elapsed, remaining and progress. Sentence position
+  inside a streamed Qwen3 block is estimated from a characters-per-second
+  rate measured as the read goes.
+- `island.py` — the Dynamic Island Live Activity. See "Dynamic Island" below.
 - `highlighter.py` — coordinator thread for speech highlighting. Per
   sentence picks in-place highlighting when possible, else the caption
   panel. Owns all AX geometry queries on its own thread (they take tens of
@@ -233,6 +248,38 @@ exits; do not change it back to `exec`. Diagnosis tools: the app logs
 "status item: …" ~6s after launch; query AXExtrasMenuBar children
 positions externally.
 
+## Dynamic Island (Live Activity, macOS 27.3+)
+- Files:
+  - `macos/LiveActivity/Shared/AloudActivity.swift` defines `AloudAttributes` and the aloud:// links. It is compiled into both targets.
+  - `Bridge/IslandBridge.swift` becomes `Resources/aloud-island.dylib`. It exposes C entry points that `app/island.py` loads with ctypes.
+  - `Widget/AloudWidget.swift` becomes `PlugIns/aloudActivity.appex`, which draws the compact, minimal and expanded views.
+- Both Swift targets build with `-module-name aloud`. ActivityKit pairs an activity with its widget by the attributes' qualified name, and the Python host has no Swift module of its own.
+- build.sh looks for an Xcode with the 27.3 SDK (`ALOUD_DEVELOPER_DIR`, `~/Downloads/Xcode.app`, `/Applications/Xcode.app`). Without one, it skips the appex and the dylib, and island.py stays a no-op.
+- The appex is sandboxed; the app is not.
+- The buttons are `Link`s to aloud:// URLs, not App Intents. Widget intents run only for bundles signed by an Apple team.
+- Lifecycle, in island.py, driven by player events:
+  - The activity starts when a read starts and updates on every sentence and on pause.
+  - It ends 10 s after the last sentence, or right away on stop.
+  - A read that starts during those 10 s reuses the activity.
+  - Config key `island` (default true) turns it off. Call `island.refresh()` after toggling it.
+- **"visibility"**: macOS starts an activity only for a *visible* app in front.
+  - A background request is refused, and so is an active aloud with no window.
+  - The bridge therefore activates aloud, orders front a 4×4-point window at 2 % opacity, retries the request every 20 ms, then closes the window and reactivates the previous app.
+  - This takes 60–200 ms ("island: started with aloud briefly in front (N ms…)" in the log).
+  - Updates to a running activity need none of this.
+  - A refused start is retried when aloud next comes forward.
+- **Empty island**: chronod renders the activity only once it has cached the widget's descriptors.
+  - For a new non-Apple extension, it caches them only during user-initiated widget discovery (opening "Edit Widgets…").
+  - Otherwise it logs "Requested to add extension, but purging instead because we shouldn't cache it".
+  - Extensions it has cached before stay cached when they are updated.
+  - Symptom: liveactivitiesd and MenuBarAgent create the activity and its compact/minimal/expanded scenes, but chronod never logs "Received payload" for it, and `aloudActivity` never launches.
+  - Check with `log show --predicate 'process == "chronod" AND eventMessage CONTAINS "aloud"'`.
+- Opening any aloud:// URL through LaunchServices re-registers the app (CoreServicesUIAgent "Caller wants reinitialization"). The appex then gets a new plugin UUID and chronod sees an "Updated extension".
+- screencapture does not capture the island's content. Use the system logs above as proof.
+- URLs (main.py, `handle_url`):
+  - `aloud://read?text=…` (also the test hook, since it needs no Accessibility), `toggle`, `pause`, `resume`, `prev`, `next` and `stop`.
+  - After a URL tap, `island.hand_back()` gives the focus back.
+
 ## Settings window (app/settings.py)
 Opening aloud.app while an instance is running posts the distributed
 notification com.helzeiah.aloud.showSettings; the live instance opens a
@@ -242,7 +289,7 @@ window keeps aloud running (it just hides; releasedWhenClosed=False).
 
 ## Config
 `~/.config/aloud/config.json` — voice / speed / hotkey_read /
-hotkey_stop. Hotkey format `"<ctrl>+<shift>+r"`. Voice is `engine:name`.
+hotkey_stop / captions / island. Hotkey format `"<ctrl>+<shift>+r"`. Voice is `engine:name`.
 All editable from the menu. Four Qwen3-only keys are file-only:
 `qwen_model` (swap in the 0.6B-4bit repo to halve memory), `qwen_language`
 (must name the language of the text being read), `qwen_instruct` (free-form
