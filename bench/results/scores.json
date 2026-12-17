@@ -1,0 +1,26 @@
+{
+  "apple_samantha": {
+    "wer": 0.0
+  },
+  "apple_siri": {
+    "wer": 0.0
+  },
+  "breeze": {
+    "wer": 0.0
+  },
+  "kokoro": {
+    "wer": 0.0
+  },
+  "ming": {
+    "wer": 0.0
+  },
+  "phonon": {
+    "wer": 0.0
+  },
+  "qwen3": {
+    "wer": 0.0085
+  },
+  "breeze8": {
+    "wer": 0.0
+  }
+}

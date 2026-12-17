@@ -1,0 +1,14 @@
+{
+ "text": "Most of what we read, we read silently, and then forget. Hearing a page read aloud slows it down just enough to notice the rhythm of a sentence, and the one word the author clearly chose with care.",
+ "durations": {
+  "breeze:ava": 13.3,
+  "breeze:clara": 13.9,
+  "breeze:maya": 14.2,
+  "breeze:noah": 12.9,
+  "breeze:james": 12.0,
+  "ming:US_Emma": 12.1,
+  "ming:UK_George": 14.2,
+  "qwen3:aiden": 13.3,
+  "kokoro:af_heart": 12.3
+ }
+}

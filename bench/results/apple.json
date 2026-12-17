@@ -1,0 +1,56 @@
+[
+  {
+    "engine": "apple_samantha",
+    "model": "Apple Samantha (compact, what apps get by default)",
+    "voice": "com.apple.voice.compact.en-US.Samantha",
+    "streams": true,
+    "passages": {
+      "short": {
+        "ttfa_ms": 20.9,
+        "total_s": 0.062,
+        "audio_s": 2.72,
+        "rtf": 0.0228
+      },
+      "sentence": {
+        "ttfa_ms": 29.4,
+        "total_s": 0.111,
+        "audio_s": 8.16,
+        "rtf": 0.0136
+      },
+      "paragraph": {
+        "ttfa_ms": 30.5,
+        "total_s": 0.329,
+        "audio_s": 33.763,
+        "rtf": 0.0097
+      }
+    },
+    "warmup_s": 0.773
+  },
+  {
+    "engine": "apple_siri",
+    "model": "Apple Siri voice 4 (Nora, neural; not available to third-party apps)",
+    "voice": "com.apple.siri.natural.Nora",
+    "streams": true,
+    "passages": {
+      "short": {
+        "ttfa_ms": 137.8,
+        "total_s": 0.237,
+        "audio_s": 2.394,
+        "rtf": 0.099
+      },
+      "sentence": {
+        "ttfa_ms": 259.1,
+        "total_s": 0.546,
+        "audio_s": 8.491,
+        "rtf": 0.0644
+      },
+      "paragraph": {
+        "ttfa_ms": 189.7,
+        "total_s": 2.307,
+        "audio_s": 34.624,
+        "rtf": 0.0666
+      }
+    },
+    "warmup_s": 2.42
+  }
+]

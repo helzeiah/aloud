@@ -1,0 +1,192 @@
+{
+  "machine": "Apple M5 Pro",
+  "date": "2026-12-16",
+  "runs": 3,
+  "passages": {
+    "short": "Select any text, and it reads it aloud.",
+    "sentence": "The old lighthouse keeper climbed the spiral stairs each evening, trimmed the wick by hand, and watched the beam sweep across the dark and restless water.",
+    "paragraph": "Most of what we read, we read silently, and quickly, and then forget. Hearing a page read aloud slows it down just enough to notice the rhythm of a sentence, the place where an argument turns, or the one word the author clearly chose with care. That is why a good narrator matters. A flat voice turns a careful essay into a list of facts, while a natural one carries the meaning along with the words. Can a small model running on a laptop do that well enough to listen to for an hour? That is the question these measurements are meant to answer, one passage at a time, without sending a single word to the cloud."
+  },
+  "results": [
+    {
+      "engine": "kokoro",
+      "model": "Kokoro-82M v1.0",
+      "repo": "mlx-community/Kokoro-82M-bf16",
+      "voice": "af_heart",
+      "streams": false,
+      "load_s": 0.48,
+      "warmup_s": 2.44,
+      "passages": {
+        "short": {
+          "ttfa_ms": 79.103,
+          "total_s": 0.079,
+          "audio_s": 2.95,
+          "rtf": 0.027
+        },
+        "sentence": {
+          "ttfa_ms": 233.749,
+          "total_s": 0.234,
+          "audio_s": 9.15,
+          "rtf": 0.026
+        },
+        "paragraph": {
+          "ttfa_ms": 930.625,
+          "total_s": 0.931,
+          "audio_s": 34.65,
+          "rtf": 0.027
+        }
+      },
+      "peak_gb": 3.26
+    },
+    {
+      "engine": "phonon",
+      "model": "Phonon 31M (Gradium)",
+      "repo": "gradium/phonon-31m-en",
+      "voice": "hf://gradium/phonon-voices/voices/nGzMHMPAWGaJFHOo.safetensors",
+      "streams": true,
+      "load_s": 9.26,
+      "warmup_s": 2.29,
+      "passages": {
+        "short": {
+          "ttfa_ms": 2249.057,
+          "total_s": 2.337,
+          "audio_s": 3.2,
+          "rtf": 0.73
+        },
+        "sentence": {
+          "ttfa_ms": 1025.842,
+          "total_s": 1.305,
+          "audio_s": 8.56,
+          "rtf": 0.152
+        },
+        "paragraph": {
+          "ttfa_ms": 643.643,
+          "total_s": 1.855,
+          "audio_s": 36.72,
+          "rtf": 0.051
+        }
+      },
+      "peak_gb": 0.45
+    },
+    {
+      "engine": "ming",
+      "model": "Ming-3.0-TTS 0.5B",
+      "repo": "mlx-community/Ming-3.0-tts-0.5B-bf16",
+      "voice": "US_Emma",
+      "streams": true,
+      "load_s": 1.29,
+      "warmup_s": 2.67,
+      "passages": {
+        "short": {
+          "ttfa_ms": 748.543,
+          "total_s": 0.749,
+          "audio_s": 2.7,
+          "rtf": 0.277
+        },
+        "sentence": {
+          "ttfa_ms": 1364.925,
+          "total_s": 2.325,
+          "audio_s": 8.8,
+          "rtf": 0.259
+        },
+        "paragraph": {
+          "ttfa_ms": 1247.631,
+          "total_s": 9.432,
+          "audio_s": 35.8,
+          "rtf": 0.263
+        }
+      },
+      "peak_gb": 3.3
+    },
+    {
+      "engine": "qwen3",
+      "model": "Qwen3-TTS 1.7B 8-bit",
+      "repo": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+      "voice": "aiden",
+      "streams": true,
+      "load_s": 1.64,
+      "warmup_s": 1.51,
+      "passages": {
+        "short": {
+          "ttfa_ms": 248.931,
+          "total_s": 0.702,
+          "audio_s": 2.48,
+          "rtf": 0.262
+        },
+        "sentence": {
+          "ttfa_ms": 252.716,
+          "total_s": 2.435,
+          "audio_s": 9.52,
+          "rtf": 0.255
+        },
+        "paragraph": {
+          "ttfa_ms": 271.794,
+          "total_s": 10.796,
+          "audio_s": 40.96,
+          "rtf": 0.262
+        }
+      },
+      "peak_gb": 4.22
+    },
+    {
+      "engine": "breeze",
+      "model": "Breeze TTS 2 (bf16)",
+      "repo": "mlx-community/Breeze-TTS-2-mlx",
+      "voice": "designed",
+      "streams": true,
+      "load_s": 1.34,
+      "warmup_s": 0.45,
+      "passages": {
+        "short": {
+          "ttfa_ms": 410.526,
+          "total_s": 2.746,
+          "audio_s": 3.52,
+          "rtf": 0.77
+        },
+        "sentence": {
+          "ttfa_ms": 421.704,
+          "total_s": 8.011,
+          "audio_s": 10.56,
+          "rtf": 0.759
+        },
+        "paragraph": {
+          "ttfa_ms": 427.032,
+          "total_s": 33.248,
+          "audio_s": 44.0,
+          "rtf": 0.756
+        }
+      },
+      "peak_gb": 8.39
+    },
+    {
+      "engine": "breeze8",
+      "model": "Breeze TTS 2 (8-bit)",
+      "repo": "/Users/helzeiah/Library/Application Support/aloud/models/Breeze-TTS-2-8bit",
+      "voice": "designed",
+      "streams": true,
+      "load_s": 1.28,
+      "warmup_s": 0.31,
+      "passages": {
+        "short": {
+          "ttfa_ms": 269.748,
+          "total_s": 1.337,
+          "audio_s": 2.72,
+          "rtf": 0.488
+        },
+        "sentence": {
+          "ttfa_ms": 274.655,
+          "total_s": 4.91,
+          "audio_s": 10.08,
+          "rtf": 0.476
+        },
+        "paragraph": {
+          "ttfa_ms": 292.766,
+          "total_s": 19.539,
+          "audio_s": 40.0,
+          "rtf": 0.491
+        }
+      },
+      "peak_gb": 5.54
+    }
+  ]
+}

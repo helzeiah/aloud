@@ -9,8 +9,6 @@ whole process; closing the window just hides it — aloud keeps running.
 show() may be called from any thread.
 """
 
-import subprocess
-
 import rumps
 from AppKit import (
     NSApplication,
@@ -32,7 +30,8 @@ from Foundation import NSObject
 from PyObjCTools import AppHelper
 
 from app import __version__, config, hotkeys
-from app.menubar import _LAUNCH_AGENT, _plist, SPEEDS, VOICE_GROUPS
+from app import login
+from app.menubar import SPEEDS, VOICE_GROUPS
 
 _W, _H = 440, 332
 
@@ -80,13 +79,9 @@ class _Controller(NSObject):
         _sync()
 
     def loginToggled_(self, sender):
-        if sender.state():
-            _LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
-            _LAUNCH_AGENT.write_text(_plist())
-            subprocess.run(["launchctl", "load", str(_LAUNCH_AGENT)], check=False)
-        else:
-            subprocess.run(["launchctl", "unload", str(_LAUNCH_AGENT)], check=False)
-            _LAUNCH_AGENT.unlink(missing_ok=True)
+        login.set_enabled(bool(sender.state()))
+        if login.needs_approval():
+            login.open_settings()
         _sync()
 
     def rebindRead_(self, sender):
@@ -126,7 +121,8 @@ def _sync():
         _controls["read"].setTitle_(hotkeys.pretty(config.get("hotkey_read")))
         _controls["stop"].setTitle_(hotkeys.pretty(config.get("hotkey_stop")))
         _controls["captions"].setState_(1 if config.get("captions") else 0)
-        _controls["login"].setState_(1 if _LAUNCH_AGENT.exists() else 0)
+        _controls["login"].setState_(1 if login.is_enabled() else 0)
+        _controls["login"].setEnabled_(login.available())
     if _app is not None:
         _app._refresh()
 

@@ -1,0 +1,52 @@
+{
+  "ava": {
+    "label": "Ava",
+    "file": "ava.wav",
+    "text": "Every evening the library emptied slowly, one reader at a time. Was anyone still listening? Only the old clock, ticking softly by the door.",
+    "description": "A warm, clear, articulate American woman in her thirties, reading an audiobook at a calm and steady pace.",
+    "gender": "f",
+    "seed": 1,
+    "median_f0_hz": 202,
+    "seconds": 9.8
+  },
+  "noah": {
+    "label": "Noah",
+    "file": "noah.wav",
+    "text": "Every evening the library emptied slowly, one reader at a time. Was anyone still listening? Only the old clock, ticking softly by the door.",
+    "description": "A calm, deep, friendly American man in his forties, narrating an audiobook with a relaxed, steady pace.",
+    "gender": "m",
+    "seed": 1,
+    "median_f0_hz": 119,
+    "seconds": 9.6
+  },
+  "clara": {
+    "label": "Clara",
+    "file": "clara.wav",
+    "text": "Every evening the library emptied slowly, one reader at a time. Was anyone still listening? Only the old clock, ticking softly by the door.",
+    "description": "A bright, crisp British woman in her late twenties, reading clearly with gentle warmth.",
+    "gender": "f",
+    "seed": 1,
+    "median_f0_hz": 227,
+    "seconds": 7.7
+  },
+  "james": {
+    "label": "James",
+    "file": "james.wav",
+    "text": "Every evening the library emptied slowly, one reader at a time. Was anyone still listening? Only the old clock, ticking softly by the door.",
+    "description": "A smooth, measured British man in his fifties, a seasoned documentary narrator with a rich voice.",
+    "gender": "m",
+    "seed": 1,
+    "median_f0_hz": 124,
+    "seconds": 9.0
+  },
+  "maya": {
+    "label": "Maya",
+    "file": "maya.wav",
+    "text": "Every evening the library emptied slowly, one reader at a time. Was anyone still listening? Only the old clock, ticking softly by the door.",
+    "description": "A soft-spoken, gentle young American woman with a soothing, intimate tone, like a late-night podcast host.",
+    "gender": "f",
+    "seed": 1,
+    "median_f0_hz": 202,
+    "seconds": 11.8
+  }
+}

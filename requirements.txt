@@ -1,6 +1,16 @@
-kokoro-mlx>=0.1.2
-mlx-audio>=0.4.8
-rumps
+# Speech
+kokoro-mlx>=0.1.4
+mlx-audio[tts]>=0.6.12
+# Audio I/O
 sounddevice
 soundfile
 numpy
+num2words
+scipy
+# macOS UI (PyObjC)
+rumps
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
+pyobjc-framework-ApplicationServices
+pyobjc-framework-MediaPlayer
+pyobjc-framework-ServiceManagement

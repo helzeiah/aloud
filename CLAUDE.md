@@ -154,6 +154,21 @@ which aren't installed — selecting one would raise `ModuleNotFoundError`
 mid-read. Qwen3's Japanese/Korean/Chinese speakers have no such problem
 (its G2P is built in) and are listed.
 
+## Memory
+Stock Breeze leaves the app at ~6.7 GB after a read; slimmed it idles at
+~3.8 GB. Two mechanisms, both verified bit-identical by `tests/breeze_slim.py`
+(same seed, same samples; rerun it after any mlx-audio upgrade):
+1. `engines._slim_breeze()` drops what reading never touches: the unused
+   `embed_text_tokens` table (0.55 GB), the codec's encoder after encoding
+   each shipped reference clip once (0.23 GB; also skips that encode per
+   read), and the 262k-row text-encoder vocabulary, now read row by row from
+   the memory-mapped checkpoint (0.60 GB; clean file-backed pages don't count
+   against the app). `DiskRows` takes its values as arguments on purpose: a
+   closure over the old module kept the whole table alive.
+2. `tts._mlx_worker()` caps MLX's buffer cache at 512 MB and clears it
+   whenever the job queue is empty. Uncapped, one long block left ~2 GB of
+   freed buffers resident. Measured: no change in synthesis speed.
+
 ## The segfault that killed v1 (do not reintroduce)
 Kokoro's G2P (misaki) runs a spaCy/thinc model inside **every** `generate()`
 call, and v1 also ran its own spaCy sentence splitter on another thread.

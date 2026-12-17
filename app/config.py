@@ -9,8 +9,8 @@ from pathlib import Path
 _CONFIG_PATH = Path.home() / ".config" / "aloud" / "config.json"
 
 _DEFAULTS = {
-    # "<engine>:<voice>" — see app/tts.py. Kokoro v1.0's only A-grade voice.
-    "voice":        "kokoro:af_heart",
+    # "<engine>:<voice>" — see app/tts.py and app/engines.py.
+    "voice":        "breeze:ava",
     "speed":        1.1,
     "hotkey_read":  "<ctrl>+<shift>+r",
     "hotkey_stop":  "<ctrl>+<shift>+.",
@@ -31,6 +31,8 @@ _DEFAULTS = {
     # synthesizing more text per call does that, which player._merge_spans
     # handles.
     "qwen_temperature": 0.9,
+    # Breeze TTS 2's sampling temperature (its own default). File-only.
+    "breeze_temperature": 0.9,
 }
 
 _state: dict = {}

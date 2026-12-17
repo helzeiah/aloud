@@ -9,16 +9,16 @@ All methods on AloudApp must be called on the main thread — main.py
 marshals player-thread callbacks through AppHelper.callAfter.
 """
 
-import subprocess
-from pathlib import Path
 from typing import Callable
 
 import rumps
 
-from app import config, hotkeys, icons
+from app import config, hotkeys, icons, login
+from app.tts import is_ready as tts_ready
 
-# Every voice, across both engines, keyed "<engine>:<name>" so one menu
+# Every voice, across every engine, keyed "<engine>:<name>" so one menu
 # selection picks the engine and the voice together (see app/tts.py).
+# Groups run best-first: the order is the recommendation.
 #
 # Kokoro entries carry upstream's overall grade (hexgrad/Kokoro-82M
 # VOICES.md): A voices had many hours of training data, D/F ones only
@@ -29,8 +29,35 @@ from app import config, hotkeys, icons
 # absent: their G2P needs pyopenjtalk / jieba+pypinyin, which aren't
 # installed. Everything listed phonemizes through the bundled espeak-ng
 # fallback, so it works with no extra dependencies.
+
+# Breeze's cast is designed, not built in (tools/design_voices.py), so the
+# list comes from the shipped voices.json; these are the menu's short tags.
+_BREEZE_TAGS = {
+    "ava": "US female, warm", "noah": "US male, deep", "clara": "UK female, bright",
+    "james": "UK male, narrator", "maya": "US female, soft",
+}
+
+
+def _breeze_group() -> list:
+    from app.engines import breeze_voices
+    return [(f"breeze:{vid}", f"{v['label']} · {_BREEZE_TAGS.get(vid, '')}".rstrip(" ·"))
+            for vid, v in breeze_voices().items()]
+
+
 VOICE_GROUPS = [
-    ("American English", [
+    # Breeze TTS 2: #2 open-weight model in blind listening tests (Artificial
+    # Analysis, Dec 2026), ~275 ms to first audio on an M5 Pro, 5.5 GB.
+    ("Breeze TTS 2 · most natural", _breeze_group()),
+    # Ming-3.0: the best open model when every model reads in the same
+    # cloned voice; ~1.3 s to first audio, 3.3 GB. Built-in English voices.
+    ("Ming-3.0 · natural", [
+        ("ming:US_Emma",         "Emma · US female"),
+        ("ming:US_Stella",       "Stella · US female"),
+        ("ming:US_James",        "James · US male"),
+        ("ming:UK_Charlotte",    "Charlotte · UK female"),
+        ("ming:UK_George",       "George · UK male"),
+    ]),
+    ("Kokoro · American English (fastest)", [
         ("kokoro:af_heart",      "Heart · US female · A"),
         ("kokoro:af_bella",      "Bella · US female · A−"),
         ("kokoro:af_nicole",     "Nicole · US female, ASMR · B−"),
@@ -52,7 +79,7 @@ VOICE_GROUPS = [
         ("kokoro:am_santa",      "Santa · US male · D−"),
         ("kokoro:am_adam",       "Adam · US male · F+"),
     ]),
-    ("British English", [
+    ("Kokoro · British English", [
         ("kokoro:bf_emma",       "Emma · UK female · B−"),
         ("kokoro:bf_isabella",   "Isabella · UK female · C"),
         ("kokoro:bf_alice",      "Alice · UK female · D"),
@@ -62,7 +89,7 @@ VOICE_GROUPS = [
         ("kokoro:bm_lewis",      "Lewis · UK male · D+"),
         ("kokoro:bm_daniel",     "Daniel · UK male · D"),
     ]),
-    ("Other Languages", [
+    ("Kokoro · Other Languages", [
         ("kokoro:ff_siwis",      "Siwis · French female · B−"),
         ("kokoro:ef_dora",       "Dora · Spanish female"),
         ("kokoro:em_alex",       "Alex · Spanish male"),
@@ -77,12 +104,11 @@ VOICE_GROUPS = [
         ("kokoro:hm_omega",      "Omega · Hindi male · C"),
         ("kokoro:hm_psi",        "Psi · Hindi male · C"),
     ]),
-    # Qwen3-TTS's nine preset speakers. Far more natural than Kokoro, at
-    # ~1.3 s to the first sentence and ~3.1 GB resident while selected —
-    # hence the group title. All nine are cross-lingual and read English;
-    # the label says which language each one is native to, since that is
-    # what their accent follows.
-    ("Qwen3-TTS · best quality, slower", [
+    # Qwen3-TTS's nine preset speakers: ~250 ms to first audio streamed,
+    # 4.2 GB. All nine are cross-lingual and read English; the label says
+    # which language each one is native to, since that is what their
+    # accent follows.
+    ("Qwen3-TTS", [
         ("qwen3:ryan",        "Ryan · English male"),
         ("qwen3:aiden",       "Aiden · English male"),
         ("qwen3:serena",      "Serena · Chinese female"),
@@ -95,28 +121,17 @@ VOICE_GROUPS = [
     ]),
 ]
 
+# Best engine first; Kokoro's three language groups stay together at the end.
+# Empty groups (Breeze without its voices.json) are dropped.
+_ENGINE_ORDER = ["breeze", "ming", "qwen3", "kokoro"]
+VOICE_GROUPS = sorted((g for g in VOICE_GROUPS if g[1]),
+                      key=lambda g: _ENGINE_ORDER.index(g[1][0][0].split(":")[0]))
+
 # Flat (id, label) list in menu order; the settings window's popup button
 # indexes into this, so its order must match what the menu shows.
 VOICES = [entry for _, voices in VOICE_GROUPS for entry in voices]
 
 SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
-
-_LAUNCH_AGENT = Path.home() / "Library/LaunchAgents/com.helzeiah.aloud.plist"
-_BUNDLE_EXEC = Path(__file__).resolve().parent.parent / "aloud.app/Contents/MacOS/aloud"
-
-
-def _plist() -> str:
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>Label</key><string>com.helzeiah.aloud</string>
-    <key>ProgramArguments</key><array><string>{_BUNDLE_EXEC}</string></array>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><false/>
-    <key>StandardOutPath</key><string>{Path.home()}/Library/Logs/aloud.log</string>
-    <key>StandardErrorPath</key><string>{Path.home()}/Library/Logs/aloud.log</string>
-</dict></plist>"""
-
 
 _STATUS_KEY = "Loading voice model…"   # menu dict key; the shown title varies
 
@@ -227,6 +242,14 @@ class AloudApp(rumps.App):
     def set_error(self, message: str):
         self._has_error = True
         self._status_item.title = f"⚠️ {message}"
+
+    def clear_error(self):
+        """The problem resolved itself (e.g. Accessibility was just granted)."""
+        self._has_error = False
+        if tts_ready():
+            self.set_ready()
+        else:
+            self._status_item.title = _STATUS_KEY
 
     def set_speaking(self, speaking: bool):
         if speaking:
@@ -357,13 +380,9 @@ class AloudApp(rumps.App):
     # ── Login item ─────────────────────────────────────────────────────────────
 
     def _on_login_toggle(self, _):
-        if _LAUNCH_AGENT.exists():
-            subprocess.run(["launchctl", "unload", str(_LAUNCH_AGENT)], check=False)
-            _LAUNCH_AGENT.unlink()
-        else:
-            _LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
-            _LAUNCH_AGENT.write_text(_plist())
-            subprocess.run(["launchctl", "load", str(_LAUNCH_AGENT)], check=False)
+        login.set_enabled(not login.is_enabled())
+        if login.needs_approval():
+            login.open_settings()
         self._refresh()
 
     # ── Refresh ────────────────────────────────────────────────────────────────
@@ -384,4 +403,5 @@ class AloudApp(rumps.App):
         self._hk_read_item.title = f"Read Selection…   {hotkeys.pretty(hk_read)}"
         self._hk_stop_item.title = f"Stop…   {hotkeys.pretty(hk_stop)}"
         self._captions_item.state = 1 if config.get("captions") else 0
-        self._login_item.state = 1 if _LAUNCH_AGENT.exists() else 0
+        self._login_item.state = 1 if login.is_enabled() else 0
+        self._login_item.set_callback(self._on_login_toggle if login.available() else None)

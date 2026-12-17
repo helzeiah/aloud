@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aloud 2.0 design review</title>
+<meta name="claude:search" content="Before-and-after design review for aloud, a macOS menu bar app that reads selected text aloud. Compares the current menu bar icon, menu, settings window and Dynamic Island with proposed redesigns, offers three app icon options, and lets you play voice samples from the new speech models next to speed-test results.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#5c5c5c,#a3a3a3);
+  --line:light-dark(#e3e3e3,#2a2a2a);--panel:light-dark(#f4f4f4,#171717);--acc:#ff5a36;
+  --menu:light-dark(rgba(242,242,244,.96),rgba(38,38,40,.96));--menuline:light-dark(rgba(0,0,0,.09),rgba(255,255,255,.1));
+  --win:light-dark(#ececec,#1e1e1f);--box:light-dark(#fff,#2a2a2c);--boxline:light-dark(#e2e2e2,#3a3a3c);
+  --sys:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,var(--sys);overflow-x:clip}
+h1,h2{font-family:Archivo,var(--sys);font-weight:800;font-stretch:112%;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}h2{font-size:clamp(26px,3.4vw,38px)}
+h3{font-size:17px;margin:0 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px);padding-right:max(5vw,16px);border-top:3px solid var(--ink)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:18px;color:var(--mute);margin-top:14px}
+.nav{display:flex;gap:18px;overflow-x:auto;padding:14px max(5vw,16px);border-bottom:1px solid var(--line);font-size:15px;position:sticky;top:0;background:var(--bg);z-index:5}
+.nav a{color:var(--ink);text-decoration:none;flex:none}.nav a:hover{color:var(--acc)}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:28px;margin-top:22px;align-items:start}
+@media(max-width:860px){.ba{grid-template-columns:minmax(0,1fr)}}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;margin-bottom:10px;background:var(--panel);color:var(--mute)}
+.tag.after{background:var(--acc);color:#fff}
+.stage{background:var(--panel);border-radius:14px;padding:22px;overflow:hidden}
+.note{font-size:14px;color:var(--mute);margin-top:10px}
+.why{margin:10px 0 0;padding-left:18px;font-size:15px}.why li{margin-bottom:4px}
+img{max-width:100%;display:block}
+.shot{border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.dk{display:none}@media(prefers-color-scheme:dark){.dk{display:block}.lt{display:none}}
+:root[data-theme=light] .dk{display:none}:root[data-theme=light] .lt{display:block}
+:root[data-theme=dark] .dk{display:block}:root[data-theme=dark] .lt{display:none}
+button{font:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn:focus-visible,a:focus-visible,.tab:focus-visible,.play:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+
+/* top summary */
+.done{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;margin-top:26px}
+.done div{border-top:1px solid var(--line);padding-top:10px}
+.done b{display:block;font-size:24px;font-family:Archivo,var(--sys);font-weight:800;font-stretch:112%}
+.done span{font-size:14px;color:var(--mute)}
+
+/* icons */
+.icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:22px;margin-top:22px}
+.icon-card{background:var(--panel);border-radius:14px;padding:20px;border:2px solid transparent}
+.icon-card.rec{border-color:var(--acc)}
+.icon-card .big{width:100%;max-width:200px;aspect-ratio:1;margin:0 auto 14px}
+.icon-card .sizes{display:flex;align-items:end;gap:14px;justify-content:center;margin-bottom:12px}
+.icon-card p{font-size:15px;margin:0}
+.generic{width:160px;aspect-ratio:1;margin:0 auto}
+.icon-card .big img{width:100%;height:100%}
+.icon-card .mb{background:#3c4fa0;border-radius:8px;height:30px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.icon-card .wm{background:#fff;border-radius:8px;padding:10px;margin-bottom:12px;display:flex;justify-content:center}
+.icon-card .wm img{height:56px;max-width:100%}
+.icon-card h3{margin:0 0 6px;font-size:17px}
+.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:22px}
+.pair{background:var(--panel);border-radius:14px;padding:18px}
+.pair h3{margin:0 0 2px;font-size:17px}.pair small{color:var(--mute);font-size:14px}
+.side{display:flex;align-items:center;gap:12px;margin-top:14px}
+.side .btn{flex:1}
+.side .btn[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
+.side .who{font-size:14px;color:var(--mute);min-width:0}
+.verdict{margin-top:20px;padding:18px 20px;border-radius:14px;border:2px solid var(--acc);font-size:17px}
+.verdict b{font-size:22px;display:block;margin-bottom:4px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 24px;margin-top:26px}
+.facts div{border-top:1px solid var(--line);padding-top:10px}
+.facts b{display:block}.facts span{font-size:15px;color:var(--mute)}
+
+/* menu bar strips */
+.bar{height:30px;border-radius:8px;display:flex;align-items:center;gap:16px;padding:0 14px;font:600 13px var(--sys);color:#fff;
+  background:linear-gradient(90deg,#4b5aa8,#5a68b5 60%,#4d72a6)}
+.bar .sp{flex:1}.bar svg{display:block}
+.state{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;align-items:center;margin-bottom:12px;font-size:14px;color:var(--mute)}
+
+/* menus */
+.menu{font:13px/1 var(--sys);background:var(--menu);border:1px solid var(--menuline);border-radius:11px;box-shadow:0 16px 40px rgba(0,0,0,.22);padding:5px;width:300px;max-width:100%;color:light-dark(#1d1d1f,#ececec)}
+.mi{display:flex;align-items:center;gap:8px;height:24px;padding:0 9px;border-radius:5px;white-space:nowrap}
+.mi .ck{width:12px;flex:none;text-align:center}
+.mi .k{margin-left:auto;color:light-dark(#8a8a8e,#8d8d92)}
+.mi .ch{margin-left:auto;font-size:11px;opacity:.6}
+.mi.dis{color:light-dark(#9a9a9e,#6e6e73)}
+.mi.hi{background:#0a7aff;color:#fff}.mi.hi .k{color:#fff}
+.mi svg{flex:none}
+.sep{height:1px;background:var(--menuline);margin:5px 9px}
+.mhead{padding:8px 9px 6px}
+.mhead b{font-size:13px}.mhead small{display:block;color:light-dark(#6e6e73,#98989d);font-size:12px;margin-top:4px}
+.sect{font-size:11px;font-weight:600;color:light-dark(#86868b,#8d8d92);padding:7px 9px 3px}
+.menus{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.slider{display:flex;align-items:center;gap:8px;padding:4px 9px 6px;font-size:12px;color:light-dark(#6e6e73,#98989d)}
+.slider i{flex:1;height:4px;border-radius:2px;background:linear-gradient(90deg,#0a7aff 25%,light-dark(#d4d4d8,#48484a) 25%);position:relative}
+.slider i::after{content:"";position:absolute;left:25%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+
+/* island */
+.desk{position:relative;border-radius:12px;overflow:hidden;background:linear-gradient(160deg,#3c4fa0,#2d6c8f 55%,#2f7a63);padding:0 0 26px}
+.desk .mb{height:34px;display:flex;align-items:center;padding:0 14px;gap:14px;font:600 13px var(--sys);color:#fff}
+.island{position:absolute;left:50%;top:5px;transform:translateX(-50%);background:#000;color:#fff;font-family:var(--sys);border-radius:20px;transition:width .35s cubic-bezier(.3,1.3,.5,1),height .35s cubic-bezier(.3,1.3,.5,1),border-radius .35s;overflow:hidden}
+.island.compact{width:236px;height:30px;border-radius:15px}
+.island.minimal{width:120px;height:30px;border-radius:15px}
+.island.expanded{width:min(520px,92%);height:208px;border-radius:30px}
+.cam{position:absolute;left:50%;top:9px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:radial-gradient(circle at 40% 40%,#1c2233,#05060a 70%)}
+.ic{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:0 14px}
+.ex{position:absolute;inset:0;padding:40px 22px 18px;display:none;flex-direction:column;gap:10px}
+.island.expanded .ic{display:none}.island.expanded .ex{display:flex}
+.island.minimal .trail{display:none}.island.minimal .ic{justify-content:flex-start}
+.wave{display:flex;align-items:center;gap:2.5px;height:16px}
+.wave i{width:3px;border-radius:2px;background:var(--acc);height:40%;animation:w 1s ease-in-out infinite}
+.wave i:nth-child(2){animation-delay:-.25s}.wave i:nth-child(3){animation-delay:-.5s}.wave i:nth-child(4){animation-delay:-.75s}
+@keyframes w{0%,100%{height:28%}50%{height:100%}}
+.ring{width:18px;height:18px}
+.ex .top{display:flex;align-items:center;gap:10px}
+.ex .top small{color:#8d8d92;font-size:12px;display:block}
+.ex .top b{font-size:14px}
+.ex .sent{font-size:15px;line-height:1.35;color:#d7d7db}
+.ex .sent em{font-style:normal;color:#fff;background:rgba(255,90,54,.28);border-radius:4px;padding:0 2px}
+.ex .prog{height:4px;border-radius:2px;background:#3a3a3c;position:relative}.ex .prog i{position:absolute;inset:0 62% 0 0;background:var(--acc);border-radius:2px}
+.ex .times{display:flex;justify-content:space-between;font-size:11px;color:#8d8d92;font-variant-numeric:tabular-nums;margin-top:-4px}
+.ex .ctl{display:flex;justify-content:center;gap:10px}
+.ex .ctl span{width:42px;height:32px;border-radius:16px;background:#2c2c2e;display:grid;place-items:center}
+.ex .ctl span.main{width:58px;background:#fff}
+.chip{margin-left:auto;font-size:12px;color:#d7d7db;background:#2c2c2e;padding:3px 9px;border-radius:99px;white-space:nowrap}
+.isl-spacer{height:56px;transition:height .35s}
+.desk:has(.island.expanded) .isl-spacer{height:230px}
+@media(prefers-reduced-motion:reduce){.wave i{animation:none}.island{transition:none}}
+
+/* settings window */
+.window{background:var(--win);border-radius:12px;box-shadow:0 22px 60px rgba(0,0,0,.28);border:1px solid light-dark(rgba(0,0,0,.12),rgba(255,255,255,.1));font:13px/1.35 var(--sys);color:light-dark(#1d1d1f,#ececec);max-width:660px;overflow:hidden}
+.tb{display:flex;align-items:center;padding:10px 14px 0;gap:6px;flex-wrap:wrap}
+.lights{display:flex;gap:8px;margin-right:12px;align-self:flex-start;padding-top:4px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.tabs{display:flex;gap:2px;margin:0 auto;flex-wrap:wrap;justify-content:center}
+.tab{border:0;background:none;color:inherit;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 10px 7px;border-radius:8px;min-width:68px;min-height:44px;cursor:pointer;font:12px var(--sys)}
+.tab[aria-selected=true]{background:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.1));color:#0a7aff}
+.pane{padding:14px 22px 22px;display:none}.pane.on{display:block}
+.grp{background:var(--box);border:1px solid var(--boxline);border-radius:10px;margin-top:12px;overflow:hidden}
+.gh{font-size:13px;font-weight:600;margin:16px 2px -4px}
+.gh small{font-weight:400;color:light-dark(#6e6e73,#98989d);margin-left:6px}
+.r{display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 12px;border-top:1px solid var(--boxline)}
+.r:first-child{border-top:0}
+.r .sub{display:block;color:light-dark(#6e6e73,#98989d);font-size:12px}
+.r .end{margin-left:auto;display:flex;align-items:center;gap:8px;color:light-dark(#6e6e73,#98989d)}
+.sw{width:32px;height:19px;border-radius:10px;background:#34c759;position:relative;flex:none}.sw::after{content:"";position:absolute;right:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.sw.off{background:light-dark(#d1d1d6,#48484a)}.sw.off::after{right:auto;left:2px}
+.key{font:13px var(--sys);padding:3px 10px;border-radius:6px;background:light-dark(#f2f2f4,#3a3a3c);border:1px solid var(--boxline);min-width:74px;text-align:center}
+.pop{padding:3px 8px 3px 10px;border-radius:6px;background:light-dark(#fff,#4a4a4d);box-shadow:0 0 0 .5px rgba(0,0,0,.2),0 1px 1px rgba(0,0,0,.1);display:flex;gap:8px;align-items:center;color:light-dark(#1d1d1f,#ececec)}
+.vrow .pl{width:26px;height:26px;border-radius:50%;background:light-dark(#f2f2f4,#3a3a3c);display:grid;place-items:center;flex:none}
+.vrow.sel{background:light-dark(rgba(10,122,255,.08),rgba(10,132,255,.16))}
+.vrow .cm{color:#0a7aff;font-weight:700;width:12px}
+.meter{display:flex;gap:3px}.meter i{width:5px;height:12px;border-radius:2px;background:light-dark(#d1d1d6,#48484a)}.meter i.on{background:var(--acc)}
+.about{text-align:center;padding:26px 10px 8px}
+.about h4{font-size:22px;margin:10px 0 2px}.about p{margin:4px auto;color:light-dark(#6e6e73,#98989d);font-size:13px}
+.speed{display:flex;align-items:center;gap:10px;width:100%}
+.speed i{flex:1;height:4px;border-radius:2px;background:linear-gradient(90deg,#0a7aff 25%,light-dark(#d1d1d6,#48484a) 25%);position:relative}
+.speed i::after{content:"";position:absolute;left:25%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+
+/* voices + speed */
+.voices{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:20px}
+.vc{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--panel)}
+.vc.rec{outline:2px solid var(--acc)}
+.vc b{display:block;font-size:16px}.vc span{font-size:14px;color:var(--mute)}
+.play{width:44px;height:44px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);cursor:pointer;flex:none;display:grid;place-items:center}
+.play.on{background:var(--acc)}
+.bars{margin-top:16px}
+.br{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr) 78px;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}
+.br .t{height:14px;border-radius:3px;background:var(--ink)}
+.br.us .t{background:var(--acc)}.br.na .t{background:var(--line)}
+.br em{font-style:normal;font-variant-numeric:tabular-nums;text-align:right}
+.br small{display:block;color:var(--mute);font-size:13px}
+.legend{font-size:14px;color:var(--mute);margin-top:8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+
+/* decisions */
+.dec{counter-reset:d;list-style:none;padding:0;margin:20px 0 0;display:grid;gap:14px}
+.dec li{counter-increment:d;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;font-size:17px}
+.dec li::before{content:counter(d);width:40px;height:40px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700}
+.dec small{display:block;color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+
+<header class="band" style="border-top:0">
+  <div class="wrap">
+    <h1>aloud 2.0: is it worth it, and how should it look?</h1>
+    <p class="lede">Start with the blind test: three pairs of clips, Apple's best voice against aloud's, in random order. If Apple wins for you, there's no reason to finish aloud. If aloud wins, the rest of the page is the new look: five new logo options, then the menu, Dynamic Island and settings, each next to how it looks today.</p>
+    <div class="done">
+      <div><b>Works again</b><span>Self-contained app in /Applications, opens at login, own Accessibility identity</span></div>
+      <div><b>275 ms</b><span>to first word with Breeze TTS 2, the new default voice engine</span></div>
+      <div><b>1232 Elo</b><span>Breeze 2 in blind listening tests, vs 928 for Qwen3-TTS, your old voice</span></div>
+      <div><b>0 hangs</b><span>in the overlapping-read stress test, on all four engines</span></div>
+    </div>
+  </div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+  <a href="#blind">Blind test</a><a href="#icon">Logo</a><a href="#menubar">Menu bar</a><a href="#menu">Menu</a><a href="#island">Dynamic Island</a><a href="#settings">Settings</a><a href="#voices">Voices and speed</a><a href="#decide">Your decisions</a>
+</nav>
+
+<section class="band" id="blind">
+  <div class="wrap">
+    <h2>First: does aloud beat Apple's own voice? Listen blind</h2>
+    <p class="lede">Your Mac can already read a selection aloud: that's Speak Selection, ⌥Esc. Each pair below is the same text read by Apple's best voice and by aloud's default engine, matched for loudness, in random order. Pick the one you'd rather hear for an hour. Names show after your third pick.</p>
+    <div class="pairs" id="pairs"></div>
+    <div class="verdict" id="verdict" hidden></div>
+    <div class="facts">
+      <div><b>Speed</b><span>Both feel instant. First audio for one sentence: Apple 144 to 259 ms, aloud 275 ms.</span></div>
+      <div><b>Accuracy</b><span>A Whisper transcript of each clip: Apple's was word-perfect; in aloud's, Whisper heard "shifts" for "ships" once. Both read $4.99, 40% and 1,200 correctly.</span></div>
+      <div><b>Memory</b><span>Apple's voice is about 290 MB. aloud keeps 5.5 GB in memory while it's open.</span></div>
+      <div><b>Your ⌥Esc today</b><span>Speak Selection is set to Siri voice "Simone", which isn't downloaded, so it probably falls back to a basic voice. To hear Apple's best, set System Settings → Accessibility → Read &amp; Speak → System voice to Siri Voice 4.</span></div>
+    </div>
+    <p class="note" style="margin-top:14px">Apple's clips were rendered from Siri Voice 4 (Nora) and Voice 5 (Quinn), the voice files Siri itself uses on your Mac. No public ranking includes Apple's voices, so this test is the comparison.</p>
+  </div>
+</section>
+
+<section class="band" id="icon">
+  <div class="wrap">
+    <h2>Logo: five new options</h2>
+    <p class="lede">aloud has no icon today, so Finder, Login Items and the Accessibility list show the blank default. Options 1 to 3 are your idea, "loud" drawn as sound, in three styles. Options 4 and 5 are symbols. Each shows the app icon at four sizes and the menu bar version. My pick: 4 as the icon and menu bar mark, because it stays clear at 16 px, with 1 as the wordmark in About and the README.</p>
+    <div class="ba" style="grid-template-columns:minmax(0,220px) minmax(0,1fr)">
+      <div><span class="tag">Before</span><div class="stage"><img class="generic" src="before/generic-app.png" alt="Generic macOS app icon, what Finder shows for aloud today"><p class="note" style="text-align:center">Generic app, as Finder shows it</p></div></div>
+      <div><span class="tag after">After: pick one, or mix</span><div class="icons" id="icons" style="margin-top:0"></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="menubar">
+  <div class="wrap">
+    <h2>Menu bar icon: aloud's own mark, with a live waveform while it speaks</h2>
+    <div class="ba">
+      <div><span class="tag">Before</span>
+        <div class="stage"><img class="shot" src="before/menubar-right.png" alt="Your menu bar today: aloud is the book icon at the left"><p class="note">Today: a stock book symbol, leftmost here. While speaking it flips between two speaker symbols every 0.4 s.</p></div>
+      </div>
+      <div><span class="tag after">After</span>
+        <div class="stage" id="barstates"></div>
+        <ul class="why"><li>The glyph is the app icon's mark (shown: option 4), so menu bar, Dock and Finder match.</li><li>While speaking, the four bars follow the actual loudness of the voice, not a timer.</li><li>While a model downloads, a ring fills with real progress.</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="menu">
+  <div class="wrap">
+    <h2>Menu: fewer rows, what's playing at the top, shortcuts aligned</h2>
+    <div class="ba">
+      <div><span class="tag">Before</span>
+        <div class="stage"><div class="menu" aria-label="Current menu">
+          <div class="mi"><span class="ck"></span>Read Selection&nbsp;&nbsp;&nbsp;⇧⌘R</div>
+          <div class="mi"><span class="ck"></span>Stop&nbsp;&nbsp;&nbsp;⇧⌘.</div>
+          <div class="sep"></div>
+          <div class="mi"><span class="ck"></span>Voice<span class="ch">▶</span></div>
+          <div class="mi"><span class="ck"></span>Speed<span class="ch">▶</span></div>
+          <div class="mi"><span class="ck"></span>Highlight While Speaking</div>
+          <div class="mi"><span class="ck"></span>Shortcuts<span class="ch">▶</span></div>
+          <div class="sep"></div>
+          <div class="mi"><span class="ck">✓</span>Start at Login</div>
+          <div class="mi"><span class="ck"></span>Settings…</div>
+          <div class="sep"></div>
+          <div class="mi"><span class="ck"></span>Quit aloud</div>
+        </div><p class="note">Shortcuts are typed into the item titles with spaces, so they don't line up. The voice submenu is one flat list per language, with no hint which engine is better.</p></div>
+      </div>
+      <div><span class="tag after">After</span>
+        <div class="stage"><div class="menus">
+          <div class="menu" aria-label="Proposed menu">
+            <div class="mhead"><b>aloud</b><small>Ready · Ava, Breeze TTS 2</small></div>
+            <div class="sep"></div>
+            <div class="mi hi"><span id="mi-play"></span>Read Selection<span class="k">⇧⌘R</span></div>
+            <div class="mi dis"><span id="mi-stop"></span>Stop<span class="k">⇧⌘.</span></div>
+            <div class="sep"></div>
+            <div class="mi"><span id="mi-voice"></span>Voice<span class="k" style="margin-right:6px">Ava</span><span class="ch" style="margin-left:0">▶</span></div>
+            <div class="sect">Speed · 1.1×</div>
+            <div class="slider">0.8×<i></i>2×</div>
+            <div class="sep"></div>
+            <div class="mi"><span class="ck">✓</span>Highlight Words While Reading</div>
+            <div class="mi"><span class="ck">✓</span>Show in Dynamic Island</div>
+            <div class="sep"></div>
+            <div class="mi"><span class="ck"></span>Settings…<span class="k">⌘,</span></div>
+            <div class="mi"><span class="ck"></span>Quit aloud<span class="k">⌘Q</span></div>
+          </div>
+          <div class="menu" style="width:290px" aria-label="Proposed voice submenu">
+            <div class="sect">Breeze TTS 2 · most natural</div>
+            <div class="mi"><span class="ck">✓</span>Ava<span class="k">US, warm</span></div>
+            <div class="mi"><span class="ck"></span>Clara<span class="k">UK, bright</span></div>
+            <div class="mi"><span class="ck"></span>Maya<span class="k">US, soft</span></div>
+            <div class="mi"><span class="ck"></span>Noah<span class="k">US, deep</span></div>
+            <div class="mi"><span class="ck"></span>James<span class="k">UK, narrator</span></div>
+            <div class="sep"></div>
+            <div class="sect">Ming-3.0 · natural</div>
+            <div class="mi"><span class="ck"></span>Emma, Stella, James, Charlotte, George<span class="ch">▶</span></div>
+            <div class="sect">Qwen3-TTS</div>
+            <div class="mi"><span class="ck"></span>Ryan, Aiden and 7 more<span class="ch">▶</span></div>
+            <div class="sect">Kokoro · fastest</div>
+            <div class="mi"><span class="ck"></span>41 voices in 8 languages<span class="ch">▶</span></div>
+          </div>
+        </div>
+        <ul class="why"><li>Real key equivalents, so ⇧⌘R sits right-aligned like every Mac menu.</li><li>Speed becomes a slider you can drag without leaving the menu.</li><li>Shortcuts and Start at Login move to Settings (login is on by default now).</li></ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="island">
+  <div class="wrap">
+    <h2>Dynamic Island: a real Live Activity while aloud reads</h2>
+    <p class="lede">Built the way your lockin app does it: ActivityKit with the macOS 27.3 SDK from the Xcode in Downloads, a widget extension, and link buttons that work with a local signature. Tap the states to see each one.</p>
+    <div class="ba">
+      <div><span class="tag">Before</span>
+        <div class="stage"><img class="shot" src="before/island.png" alt="Your Dynamic Island right now, showing another app's Now Playing activity"><p class="note">Your island right now, holding another app's Now Playing. aloud never appears here today.</p></div>
+      </div>
+      <div><span class="tag after">After</span>
+        <div class="row" role="group" aria-label="Island state">
+          <button class="btn" id="st-compact" aria-pressed="true">Compact</button>
+          <button class="btn" id="st-expanded" aria-pressed="false">Expanded</button>
+          <button class="btn" id="st-minimal" aria-pressed="false">Minimal</button>
+        </div>
+        <div class="desk">
+          <div class="mb"><span id="apple-glyph"></span><span>Safari</span><span style="font-weight:400">File&nbsp;&nbsp;Edit&nbsp;&nbsp;View</span></div>
+          <div class="island compact" id="isl">
+            <div class="cam"></div>
+            <div class="ic"><div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></div><svg class="ring trail" viewBox="0 0 20 20" aria-label="38 percent read"><circle cx="10" cy="10" r="8" fill="none" stroke="#3a3a3c" stroke-width="3"/><circle cx="10" cy="10" r="8" fill="none" stroke="#ff5a36" stroke-width="3" stroke-dasharray="19 50.3" stroke-linecap="round" transform="rotate(-90 10 10)"/></svg></div>
+            <div class="ex">
+              <div class="top"><div class="wave"><i></i><i></i><i></i><i></i></div><div><b>Reading from Safari</b><small>Sentence 5 of 13</small></div><span class="chip">Ava · 1.1×</span></div>
+              <div class="sent">A natural voice carries the meaning along with the words, <em>so</em> the argument turns where the author meant it to.</div>
+              <div class="prog"><i></i></div>
+              <div class="times"><span>0:41</span><span>−1:07</span></div>
+              <div class="ctl" id="ctl"></div>
+            </div>
+          </div>
+          <div class="isl-spacer"></div>
+        </div>
+        <ul class="why"><li><b>Compact:</b> the live waveform on the left, a ring of how much is read on the right.</li><li><b>Expanded</b> (tap or hover): the sentence being read, time left, and previous sentence, pause, next sentence and stop. Pause and skip are new; I'd add them to the player.</li><li><b>Minimal</b> when another activity shares the island: just the waveform.</li><li>It appears when you start a read and dismisses itself 10 s after the last sentence. A switch in the menu turns it off.</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="settings">
+  <div class="wrap">
+    <h2>Settings: Mac-style tabs instead of one form</h2>
+    <div class="ba">
+      <div><span class="tag">Before</span>
+        <div class="stage"><img class="shot lt" src="before/settings-light.png" alt="Current settings window, light"><img class="shot dk" src="before/settings-dark.png" alt="Current settings window, dark"><p class="note">The real window, rendered from today's code. Labels and controls don't share a column, and the voice popup holds 50 rows.</p></div>
+      </div>
+      <div><span class="tag after">After: click the tabs</span>
+        <div class="window" role="region" aria-label="Proposed settings window">
+          <div class="tb"><div class="lights"><i></i><i></i><i></i></div>
+            <div class="tabs" role="tablist" id="tabs"></div>
+          </div>
+          <div class="pane on" id="p-general" role="tabpanel">
+            <div class="grp">
+              <div class="r"><div>Open aloud at login</div><span class="sw end"></span></div>
+              <div class="r"><div>Highlight words while reading<span class="sub">In the app you're reading from, or a caption panel where that isn't possible</span></div><span class="sw end"></span></div>
+              <div class="r"><div>Show in Dynamic Island</div><span class="sw end"></span></div>
+            </div>
+            <div class="grp">
+              <div class="r"><div>Accessibility<span class="sub">Needed to read your selection and hear the shortcut</span></div><span class="end"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#34c759"/></svg>Allowed</span></div>
+              <div class="r"><div>Downloaded voice models<span class="sub">Breeze TTS 2, Kokoro</span></div><span class="end">4.8 GB <span class="pop">Manage…</span></span></div>
+            </div>
+          </div>
+          <div class="pane" id="p-voice" role="tabpanel">
+            <div class="grp"><div class="r"><div>Speed</div><div class="end" style="flex:1;max-width:320px"><div class="speed">0.8×<i></i>2×</div><span style="color:inherit;font-weight:600">1.1×</span></div></div></div>
+            <div class="gh">Breeze TTS 2<small>Most natural · first word 0.3 s · 5.5 GB</small></div>
+            <div class="grp" id="vlist"></div>
+            <div class="gh">More engines</div>
+            <div class="grp">
+              <div class="r"><div>Ming-3.0<span class="sub">Natural · first word 1.4 s · 5 voices</span></div><span class="end"><span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="pop">Show</span></span></div>
+              <div class="r"><div>Qwen3-TTS<span class="sub">First word 0.25 s · 9 voices</span></div><span class="end"><span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span><span class="pop">Show</span></span></div>
+              <div class="r"><div>Kokoro<span class="sub">Fastest · 41 voices in 8 languages</span></div><span class="end"><span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span><span class="pop">Show</span></span></div>
+            </div>
+          </div>
+          <div class="pane" id="p-keys" role="tabpanel">
+            <div class="grp">
+              <div class="r"><div>Read selection</div><span class="end"><span class="key">⇧⌘R</span></span></div>
+              <div class="r"><div>Stop</div><span class="end"><span class="key">⇧⌘.</span></span></div>
+              <div class="r"><div>Pause or resume<span class="sub">New</span></div><span class="end"><span class="key">⇧⌘P</span></span></div>
+            </div>
+            <p style="font-size:12px;color:light-dark(#6e6e73,#98989d);margin:10px 2px 0">Click a shortcut, then press the new keys. Esc cancels.</p>
+          </div>
+          <div class="pane" id="p-about" role="tabpanel">
+            <div class="about"><div id="about-icon" style="width:96px;margin:0 auto"></div><h4>aloud</h4><p>Version 2.0</p><p>Select text anywhere and hear it read aloud. Every model runs on this Mac.</p><p style="margin-top:12px">Breeze TTS 2 · Ming-3.0 · Qwen3-TTS · Kokoro, on Apple MLX</p></div>
+          </div>
+        </div>
+        <ul class="why"><li>Grouped rows with labels left and controls right, like System Settings.</li><li>Each voice gets a play button, so you pick by ear.</li><li>Shows whether Accessibility is granted, so the ⚠️ menu row can go.</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="voices">
+  <div class="wrap">
+    <h2>Voices: Breeze TTS 2 is the new default</h2>
+    <p class="lede">Already installed; no approval needed. Play them to choose your default. Every clip reads the same passage at 1×.</p>
+    <div class="voices" id="voices-list"></div>
+    <p class="note">Your old voice was Qwen3-TTS Aiden; it's still in the menu. The Siri clip is for comparison only: macOS doesn't let third-party apps use Siri voices.</p>
+    <div class="two" style="margin-top:34px">
+      <div>
+        <h3>Naturalness: Artificial Analysis blind-vote Elo, Dec 2026</h3>
+        <div class="bars" id="elo"></div>
+        <p class="legend">Higher is better. Breeze 2 is the second-best open model; the best, Fish Audio Drama 3, needs about 20 GB. No Apple voice is on the leaderboard.</p>
+      </div>
+      <div>
+        <h3>Speed on your M5 Pro: time to first audio, one sentence</h3>
+        <div class="bars" id="ttfa"></div>
+        <p class="legend">Median of 3 runs (bench/engines.py). Below one second all feel instant. Every engine was intelligible: 0 to 0.9% word error in a Whisper transcript.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="decide">
+  <div class="wrap">
+    <h2>Reply with your answers</h2>
+    <ol class="dec">
+      <li><div>Blind test: how many of 3 went to aloud?<small>0 or 1 and I'd stop here; the rest only matters if aloud wins.</small></div></li>
+      <li><div>Logo: 1 to 5, or a mix?<small>My pick: 4 as the icon, 1 as the wordmark.</small></div></li>
+      <li><div>Menu, menu bar icon, settings window and coral accent as shown?<small>Or name any part to change.</small></div></li>
+      <li><div>Dynamic Island: compact ring of progress, or time left as text?<small>Also confirm adding pause, previous and next sentence.</small></div></li>
+      <li><div>Default voice: keep Ava, or pick another from the samples?</div></li>
+    </ol>
+  </div>
+</section>
+
+<script>
+{
+const acc = "#ff5a36";
+const logos = [
+  {k:"one-line", n:"1 · One line", wm:true, t:"Your idea, literally: \u201cloud\u201d is one sound wave. The l is a pulse, the o and the d are loops, the u is a trough, and the line fades out after the d. Unreadable below 32 px."},
+  {k:"equalizer", n:"2 · Level meter", wm:true, t:"Your idea as a level meter: \u201cloud\u201d is sliced into bars, so from a distance it's a waveform and up close it's a word. Reads as plain \u201caloud\u201d when small."},
+  {k:"vibrate", n:"3 · Plucked string", wm:true, t:"Your idea as vibration: the \u201ca\u201d is still and \u201cloud\u201d shakes like a plucked string. The most playful of the three."},
+  {k:"text-to-sound", n:"4 · Text to sound", rec:true, t:"Two lines of text, and the third turns into a waveform: what aloud does, in one picture. No letters, so it's the clearest at 16 px and in the menu bar."},
+  {k:"selection", n:"5 · Selection", t:"Selected text, handles and all, with sound inside: the gesture you make before pressing \u21e7\u2318R. Gets muddy at 16 px."},
+];
+const im = (k, px) => `<img src="logos/${k}-icon.svg" width="${px}" height="${px}" alt="">`;
+document.getElementById('icons').innerHTML = logos.map(l => `<div class="icon-card${l.rec?' rec':''}"><div class="big"><img src="logos/${l.k}-icon.svg" alt="${l.n} app icon"></div><div class="sizes">${im(l.k,64)}${im(l.k,32)}${im(l.k,16)}</div><div class="mb"><img src="logos/${l.k}-glyph.svg" height="18" alt="${l.n} in the menu bar"></div>${l.wm?`<div class="wm"><img src="logos/${l.k}-wordmark.svg" alt="${l.n} wordmark"></div>`:''}<h3>${l.n}${l.rec?' · my pick':''}</h3><p>${l.t}</p></div>`).join('');
+document.getElementById('about-icon').innerHTML = '<img src="logos/text-to-sound-icon.svg" width="96" height="96" alt="">';
+
+// blind test
+const pairs = [
+  {l:"Female voices", p:"An essay paragraph", a:"Apple Siri Voice 4", b:"aloud: Breeze Ava"},
+  {l:"Male voices", p:"The same paragraph", a:"Apple Siri Voice 5", b:"aloud: Breeze Noah"},
+  {l:"Numbers and abbreviations", p:"$4.99, 40%, Dr., 1,200-word", a:"aloud: Breeze Ava", b:"Apple Siri Voice 4"},
+];
+const picks = {};
+const pg2 = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v12l10-6z" fill="currentColor"/></svg>';
+const sg2 = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>';
+const pairsEl = document.getElementById('pairs');
+pairsEl.innerHTML = pairs.map((q,i) => `<div class="pair"><h3>${i+1}. ${q.l}</h3><small>${q.p}</small>${['a','b'].map(x => `<div class="side"><button class="play" id="bp-${i}${x}" aria-label="Play clip ${x.toUpperCase()} of pair ${i+1}">${pg2}</button><button class="btn" id="bk-${i}${x}" aria-pressed="false">I prefer ${x.toUpperCase()}</button><audio id="ba-${i}${x}" preload="none" src="abtest/${i+1}${x}.mp3"></audio></div><div class="who" id="bw-${i}${x}"></div>`).join('')}</div>`).join('');
+pairs.forEach((q,i) => ['a','b'].forEach(x => {
+  const au = document.getElementById(`ba-${i}${x}`), bt = document.getElementById(`bp-${i}${x}`);
+  bt.onclick = () => { document.querySelectorAll('audio').forEach(o => { if (o !== au) { o.pause(); } }); document.querySelectorAll('.play').forEach(b => { if (b !== bt) b.innerHTML = pg2; }); if (au.paused) { au.play(); bt.innerHTML = sg2; } else { au.pause(); bt.innerHTML = pg2; } };
+  au.onended = () => { bt.innerHTML = pg2; };
+  document.getElementById(`bk-${i}${x}`).onclick = () => {
+    picks[i] = x;
+    ['a','b'].forEach(y => document.getElementById(`bk-${i}${y}`).setAttribute('aria-pressed', String(y === x)));
+    if (Object.keys(picks).length === pairs.length) reveal();
+  };
+}));
+function reveal() {
+  let n = 0;
+  pairs.forEach((q,i) => { ['a','b'].forEach(x => { document.getElementById(`bw-${i}${x}`).textContent = q[x]; }); if (q[picks[i]].startsWith('aloud')) n++; });
+  const v = document.getElementById('verdict'); v.hidden = false;
+  v.innerHTML = n >= 2
+    ? `<b>You picked aloud ${n} of 3 times.</b>aloud sounds better to you, so it's worth finishing. Tell me "${n} of 3" and your logo pick.`
+    : `<b>You picked aloud ${n} of 3 times.</b>Apple sounds as good or better to you. Set Speak Selection to Siri Voice 4 and use \u2325Esc; I'd stop building aloud. Tell me "${n} of 3" and I'll leave it there.`;
+}
+
+// menu bar glyph (template): mark, speaking bars, loading ring
+const mark = c => `<svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true"><circle cx="6.5" cy="9" r="3.6" fill="none" stroke="${c}" stroke-width="2"/><path d="M10.1 5.2V12.8" stroke="${c}" stroke-width="2" stroke-linecap="round"/><path d="M13.3 5.6a4.5 4.5 0 0 1 0 6.8M16.2 3.4a8 8 0 0 1 0 11.2" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+const speak = `<span class="wave" style="height:14px" aria-hidden="true"><i style="background:#fff"></i><i style="background:#fff"></i><i style="background:#fff"></i><i style="background:#fff"></i></span>`;
+const load = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="16 38" transform="rotate(-90 8 8)"/></svg>`;
+const sym = d => `<svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true">${d}</svg>`;
+const others = [sym('<path d="M2 11 8 2l6 9z" fill="none" stroke="#fff" stroke-width="1.6"/>'), sym('<rect x="1" y="3" width="12" height="8" rx="2.5" fill="#fff"/>'), sym('<path d="M1 5a10 10 0 0 1 14 0M3.5 7.6a6.4 6.4 0 0 1 9 0M6 10.2a2.8 2.8 0 0 1 4 0" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>')].join('');
+const strip = g => `<div class="bar"><span class="sp"></span>${g}${others}<span style="font-weight:500">Wed Dec 16 11:41 PM</span></div>`;
+document.getElementById('barstates').innerHTML = [['Idle', '<img src="logos/text-to-sound-glyph.svg" height="16" alt="">'], ['Speaking', speak], ['Downloading', load]].map(([l,g]) => `<div class="state"><span>${l}</span>${strip(g)}</div>`).join('');
+
+// menu glyphs
+const g = d => `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">${d}</svg>`;
+document.getElementById('mi-play').innerHTML = g('<path d="M3.5 2v10l8-5z" fill="currentColor"/>');
+document.getElementById('mi-stop').innerHTML = g('<rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor"/>');
+document.getElementById('mi-voice').innerHTML = g([2,5,8,11].map((x,i)=>`<rect x="${x}" y="${[5,2,4,6][i]}" width="1.8" height="${[4,10,6,2][i]}" rx=".9" fill="currentColor"/>`).join(''));
+document.getElementById('apple-glyph').innerHTML = `<svg width="13" height="15" viewBox="0 0 13 15" aria-hidden="true"><path d="M10.6 8c0-2 1.6-2.9 1.7-3a3.7 3.7 0 0 0-2.9-1.6c-1.2-.1-2.4.7-3 .7s-1.6-.7-2.6-.7A3.9 3.9 0 0 0 .5 5.4c-1.4 2.4-.4 6 1 8 .7 1 1.5 2 2.5 2s1.4-.6 2.6-.6 1.5.6 2.6.6 1.7-1 2.4-2a8 8 0 0 0 1-2.2A3.3 3.3 0 0 1 10.6 8zM8.6 2A3.2 3.2 0 0 0 9.4 0a3.4 3.4 0 0 0-2.2 1.1 3.1 3.1 0 0 0-.8 2.2A2.8 2.8 0 0 0 8.6 2z" fill="#fff"/></svg>`;
+
+// island controls + states
+const c = (d, main) => `<span class="${main?'main':''}">${`<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`}</span>`;
+document.getElementById('ctl').innerHTML = [
+  c('<path d="M3 3v10M13 3 5 8l8 5z" stroke="#fff" stroke-width="1.6" fill="#fff"/>'),
+  c('<rect x="4" y="3" width="3" height="10" rx="1" fill="#000"/><rect x="9" y="3" width="3" height="10" rx="1" fill="#000"/>', true),
+  c('<path d="M13 3v10M3 3l8 5-8 5z" stroke="#fff" stroke-width="1.6" fill="#fff"/>'),
+  c('<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="#fff"/>')].join('');
+const isl = document.getElementById('isl');
+const states = ['compact','expanded','minimal'];
+states.forEach(s => document.getElementById('st-'+s).addEventListener('click', () => {
+  isl.className = 'island ' + s;
+  states.forEach(t => document.getElementById('st-'+t).setAttribute('aria-pressed', String(t===s)));
+}));
+
+// settings tabs
+const tabIcon = {
+  general:'<circle cx="11" cy="11" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 2v3M11 17v3M2 11h3M17 11h3M4.6 4.6l2.1 2.1M15.3 15.3l2.1 2.1M4.6 17.4l2.1-2.1M15.3 6.7l2.1-2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  voice:[3,7,11,15,19].map((x,i)=>`<rect x="${x-1}" y="${[8,4,2,6,9][i]}" width="2.2" height="${[6,14,18,10,4][i]}" rx="1.1" fill="currentColor"/>`).join(''),
+  keys:'<path d="M7 7h8v8H7zM7 7a2.5 2.5 0 1 1-2.5-2.5H7zM15 7V4.5A2.5 2.5 0 1 1 17.5 7zM15 15h2.5a2.5 2.5 0 1 1-2.5 2.5zM7 15v2.5A2.5 2.5 0 1 1 4.5 15z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  about:'<circle cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 10v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="11" cy="6.6" r="1.3" fill="currentColor"/>'};
+const tabs = [['general','General'],['voice','Voices'],['keys','Shortcuts'],['about','About']];
+const tabsEl = document.getElementById('tabs');
+tabsEl.innerHTML = tabs.map(([k,l],i)=>`<button class="tab" role="tab" id="t-${k}" aria-selected="${i===0}"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${tabIcon[k]}</svg>${l}</button>`).join('');
+const paneId = {general:'p-general',voice:'p-voice',keys:'p-keys',about:'p-about'};
+tabs.forEach(([k]) => document.getElementById('t-'+k).addEventListener('click', () => {
+  tabs.forEach(([t]) => { document.getElementById('t-'+t).setAttribute('aria-selected', String(t===k)); document.getElementById(paneId[t]).classList.toggle('on', t===k); });
+}));
+const playG = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1v8l7-4z" fill="currentColor"/></svg>';
+document.getElementById('vlist').innerHTML = [['Ava','US, warm',1],['Clara','UK, bright'],['Maya','US, soft'],['Noah','US, deep'],['James','UK, narrator']]
+  .map(([n,t,s])=>`<div class="r vrow${s?' sel':''}"><span class="cm">${s?'✓':''}</span><div>${n}<span class="sub">${t}</span></div><span class="end"><span class="pl">${playG}</span></span></div>`).join('');
+
+// voice samples
+const V = [
+  ['breeze-ava','Ava','Breeze TTS 2 · US, warm · new default',1],['breeze-clara','Clara','Breeze TTS 2 · UK, bright'],['breeze-maya','Maya','Breeze TTS 2 · US, soft'],
+  ['breeze-noah','Noah','Breeze TTS 2 · US, deep'],['breeze-james','James','Breeze TTS 2 · UK, narrator'],['ming-US_Emma','Emma','Ming-3.0 · US'],
+  ['ming-UK_George','George','Ming-3.0 · UK'],['qwen3-aiden','Aiden','Qwen3-TTS · your old voice'],['kokoro-af_heart','Heart','Kokoro · fastest'],['apple-siri','Siri voice 4','Apple · comparison only']];
+const pg = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v12l10-6z" fill="currentColor"/></svg>';
+const sg = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>';
+const list = document.getElementById('voices-list');
+list.innerHTML = V.map(([f,n,d,r])=>`<div class="vc${r?' rec':''}"><button class="play" id="pl-${f}" aria-label="Play ${n}">${pg}</button><div><b>${n}</b><span>${d}</span></div><audio id="au-${f}" preload="none" src="samples/${f}.mp3"></audio></div>`).join('');
+let cur = null;
+V.forEach(([f]) => {
+  const b = document.getElementById('pl-'+f), a = document.getElementById('au-'+f);
+  const reset = () => { b.innerHTML = pg; b.classList.remove('on'); };
+  a.addEventListener('ended', reset); a.addEventListener('pause', reset);
+  b.addEventListener('click', () => {
+    if (!a.paused) { a.pause(); return; }
+    if (cur && cur !== a) cur.pause();
+    cur = a; a.currentTime = 0;
+    a.play().then(() => { b.innerHTML = sg; b.classList.add('on'); }).catch(() => {});
+  });
+});
+
+// bars
+const bars = (el, rows, max, fmt) => document.getElementById(el).innerHTML = rows.map(([n,s,v,cls])=>`<div class="br ${cls||''}"><div>${n}<small>${s}</small></div><div><div class="t" style="width:${v==null?0:Math.max(2,100*v/max)}%"></div></div><em>${v==null?'not ranked':fmt(v)}</em></div>`).join('');
+bars('elo', [['Breeze TTS 2','new default',1232,'us'],['Ming-3.0','new',1175,'us'],['Kokoro-82M','kept',1060],['Qwen3-TTS','your old engine',928],['Apple voices','Siri, Samantha',null,'na']], 1300, v=>v);
+bars('ttfa', [['Apple Samantha','basic, available to apps',29],['Kokoro-82M','',234],['Qwen3-TTS','',253],['Apple Siri voice 4','not available to apps',259],['Breeze TTS 2, 8-bit','new default',275,'us'],['Breeze TTS 2, full size','not used: 1.5× slower',422],['Ming-3.0','',1365,'us']], 1400, v=>v+' ms');
+}
+</script>
+</body>
+</html>

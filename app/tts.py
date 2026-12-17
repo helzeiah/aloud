@@ -1,57 +1,39 @@
 """
-Speech synthesis, behind one interface with two interchangeable engines.
+Speech synthesis, behind one interface over interchangeable engines
+(app/engines.py: Breeze TTS 2, Ming-3.0, Qwen3-TTS, Kokoro).
 
-Both run locally on Apple MLX (Metal GPU); nothing here touches torch or the
-network after the first model download.
+All run locally on Apple MLX (Metal GPU); nothing here touches the network
+after a model's first download.
 
-  kokoro  — Kokoro-82M v1.0. ~225 ms for a short sentence, 0.33 GB resident,
-            41 voices, native speed control. The default: nothing else comes
-            close on time-to-first-word.
-  qwen3   — Qwen3-TTS CustomVoice (Alibaba, Apache 2.0, Jan 2026). A 1.7B
-            autoregressive model: markedly more natural prosody, but ~1.3 s
-            to the first sentence and ~3.1 GB resident, and no speed knob of
-            its own (see app/timescale.py).
-
-Voices are namespaced "<engine>:<name>" — "kokoro:af_heart", "qwen3:ryan" —
+Voices are namespaced "<engine>:<name>" — "breeze:ava", "kokoro:af_heart" —
 so a single menu selection picks the engine and the voice together. Bare
-names are read as Kokoro's, which is what pre-existing configs contain.
+names are read as Kokoro's, which is what pre-1.2 configs contain.
 
 EVERY MLX call happens on `_mlx_worker`, one permanent daemon thread, and
 callers block on the result. See "the second segfault" in CLAUDE.md: MLX
 keeps a thread-local compiler cache whose destructor frees Python objects
-without holding the GIL, so a thread that runs Qwen3 inference and then
-exits takes the whole process down with it (EXC_BAD_ACCESS in
-`CompilerCache::~CompilerCache` under `_pthread_tsd_cleanup`). The player
-spawns a fresh synth thread per request, which armed that crash on every
-read. A thread that never exits never runs the destructor.
+without holding the GIL, so a thread that runs inference and then exits
+takes the whole process down with it (EXC_BAD_ACCESS in
+`CompilerCache::~CompilerCache` under `_pthread_tsd_cleanup`). A thread that
+never exits never runs the destructor.
 
 That single worker also gives us mutual exclusion for free, which Kokoro
 needs: misaki (its G2P) runs a spaCy/thinc model, and thinc's blis kernels
-segfault when two inferences overlap. One synthesis at a time is all the
-producer-consumer player asks for anyway.
+segfault when two inferences overlap.
 
-Only one engine stays resident. Switching to Qwen3 drops Kokoro and vice
-versa, so an idle menu bar app is never holding 3 GB it isn't using.
+Only one engine stays resident. Switching drops the previous model and
+clears MLX's cache, so an idle menu bar app never holds a model it isn't
+using.
 """
 
 import queue
 import threading
 import time
 
-from app import config, timescale
+from app import config
+from app.engines import BREEZE, ENGINES, KOKORO, MING, QWEN3, SR, repo_for
 
-SR = 24000
-
-KOKORO = "kokoro"
-QWEN3 = "qwen3"
-
-# Overridable via config.json for a lighter/faster (but less natural) model:
-# mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit is ~1.8 GB resident.
-_QWEN_DEFAULT_REPO = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
-
-# Seconds of audio per streamed piece. Smaller gets the first piece out
-# sooner but pays the decoder's per-piece overhead more often.
-_STREAM_INTERVAL_S = 1.0
+__all__ = ["SR", "KOKORO", "QWEN3", "BREEZE", "MING", "ENGINES"]
 
 _ready = threading.Event()
 
@@ -63,8 +45,19 @@ _jobs: queue.Queue = queue.Queue()
 _worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
 
+# Timing of the most recent synthesis, for the log and the speed tests.
+last_first_audio_ms: float | None = None
+
 
 def _mlx_worker():
+    # Bound the buffer cache during a read, too: uncapped it grows to ~2 GB
+    # over one long Breeze block. At 512 MB synthesis speed is unchanged
+    # (measured: 6.25 s vs 6.27 s for the same paragraph).
+    try:
+        import mlx.core as mx
+        mx.set_cache_limit(512 * 2**20)
+    except Exception:
+        pass
     while True:
         fn, box, done = _jobs.get()
         try:
@@ -73,6 +66,11 @@ def _mlx_worker():
             box.append((e, None))
         finally:
             done.set()
+        # MLX keeps freed GPU buffers for reuse, and one long read leaves
+        # ~2 GB of them behind. Hand them back whenever nothing else is
+        # queued: back-to-back jobs still reuse them, an idle app doesn't hold them.
+        if _jobs.empty():
+            _free_gpu_cache()
 
 
 def _start_worker():
@@ -116,36 +114,29 @@ def split_voice(voice: str | None = None) -> tuple[str, str]:
     engine, _, name = str(voice).partition(":")
     if not name:
         return KOKORO, engine
+    if engine not in ENGINES:
+        return KOKORO, "af_heart"       # a voice from an engine this build lacks
     return engine, name
 
 
-def qwen_repo() -> str:
-    return config.get("qwen_model") or _QWEN_DEFAULT_REPO
+def engine_name(engine: str | None = None) -> str:
+    return ENGINES[engine or split_voice()[0]].name
 
 
 def is_downloaded(engine: str) -> bool:
     """False when picking this engine would trigger a multi-GB first download."""
     from huggingface_hub import try_to_load_from_cache
-
-    repo, probe = ((qwen_repo(), "config.json") if engine == QWEN3
-                   else ("mlx-community/Kokoro-82M-bf16", "config.json"))
     try:
-        return isinstance(try_to_load_from_cache(repo, probe), str)
+        return isinstance(try_to_load_from_cache(repo_for(engine), "config.json"), str)
     except Exception:
         return False
 
 
+def download_gb(engine: str) -> float:
+    return ENGINES[engine].download_gb
+
+
 # ── Loading ────────────────────────────────────────────────────────────────────
-
-def _load_kokoro():
-    from kokoro_mlx import KokoroTTS
-    return KokoroTTS.from_pretrained()
-
-
-def _load_qwen():
-    from mlx_audio.tts.utils import load_model
-    return load_model(qwen_repo())
-
 
 def _do_ensure(voice: str | None):
     """Load + warm the engine `voice` needs. Runs on the MLX thread."""
@@ -164,12 +155,13 @@ def _do_ensure(voice: str | None):
 
     print(f"Loading {engine}...", flush=True)
     t0 = time.perf_counter()
-    _model = _load_qwen() if engine == QWEN3 else _load_kokoro()
+    _model = ENGINES[engine].load()
     _engine = engine
     print(f"  loaded     {(time.perf_counter() - t0) * 1000:.0f} ms", flush=True)
 
     t0 = time.perf_counter()
-    _synthesize("Ready.", engine, name)
+    for _ in ENGINES[engine].synth(_model, "Ready.", name, None):
+        pass
     print(f"  warmup     {(time.perf_counter() - t0) * 1000:.0f} ms", flush=True)
     _ready.set()
 
@@ -192,11 +184,6 @@ def load():
     ensure()
 
 
-def warmup():
-    """Kept for main.py's startup sequence; ensure() already warms the model."""
-    ensure()
-
-
 def begin_switch():
     """Mark the model as not-ready while a different engine loads."""
     _ready.clear()
@@ -212,70 +199,23 @@ def current_engine() -> str | None:
 
 # ── Synthesis ──────────────────────────────────────────────────────────────────
 
-def _synthesize(sentence: str, engine: str, name: str):
-    """Raw synthesis for `engine`, on the MLX thread. Returns float32 mono."""
-    if engine == QWEN3:
-        import numpy as np
-
-        chunks = _model.generate_custom_voice(
-            text=sentence,
-            speaker=name,
-            language=config.get("qwen_language"),
-            instruct=config.get("qwen_instruct") or None,
-            temperature=float(config.get("qwen_temperature")),
-        )
-        audio = np.concatenate(
-            [np.asarray(c.audio, dtype=np.float32).reshape(-1) for c in chunks])
-        # Qwen3 has no speed parameter — re-time it ourselves, pitch intact.
-        return timescale.stretch(audio, float(config.get("speed")))
-
-    return _model.generate(text=sentence, voice=name,
-                           speed=config.get("speed"), sample_rate=SR).audio
-
-
-def _synthesize_stream(sentence: str, engine: str, name: str,
-                       stop: threading.Event | None):
-    """Yield float32 pieces of one synthesis. MLX thread only.
-
-    Speed is applied through a single stateful Stretcher for the whole
-    sentence, so grain phase carries across pieces (see app/timescale.py).
-    """
-    import numpy as np
-
-    if engine != QWEN3:
-        yield _synthesize(sentence, engine, name)
-        return
-
-    stretcher = timescale.Stretcher(float(config.get("speed")))
-    for result in _model.generate_custom_voice(
-            text=sentence,
-            speaker=name,
-            language=config.get("qwen_language"),
-            instruct=config.get("qwen_instruct") or None,
-            temperature=float(config.get("qwen_temperature")),
-            stream=True,
-            streaming_interval=_STREAM_INTERVAL_S):
-        if stop is not None and stop.is_set():
-            return
-        piece = stretcher.feed(np.asarray(result.audio, dtype=np.float32).reshape(-1))
-        if piece.size:
-            yield piece
-    tail = stretcher.flush()
-    if tail.size:
-        yield tail
+def _job_prelude(engine: str, name: str):
+    # The voice can change between requests (menu or settings window); a
+    # cross-engine switch has to load here rather than mid-audio. Call
+    # _do_ensure directly — we are already on the MLX thread.
+    if _engine != engine or _model is None:
+        _do_ensure(f"{engine}:{name}")
 
 
 def generate(sentence: str) -> Speech:
-    """Synthesize one sentence with the configured voice. Thread-safe."""
+    """Synthesize `sentence` whole with the configured voice. Thread-safe."""
+    import numpy as np
     engine, name = split_voice()
 
     def job():
-        # The voice can change between requests (menu or settings window); a
-        # cross-engine switch has to load here rather than mid-audio. Call
-        # _do_ensure directly — we are already on the MLX thread.
-        if _engine != engine or _model is None:
-            _do_ensure(f"{engine}:{name}")
-        return _synthesize(sentence, engine, name)
+        _job_prelude(engine, name)
+        pieces = list(ENGINES[engine].synth(_model, sentence, name, None))
+        return np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
 
     return Speech(_on_mlx_thread(job))
 
@@ -283,10 +223,16 @@ def generate(sentence: str) -> Speech:
 def supports_stream(engine: str | None = None) -> bool:
     """True when stream() beats generate() to the first sample.
 
-    Kokoro synthesizes a whole sentence in ~a tenth of its duration, so
-    there is nothing to stream around; Qwen3 takes seconds.
+    Kokoro synthesizes a whole sentence in ~a thirtieth of its duration, so
+    there is nothing to stream around; the autoregressive models take
+    seconds per block.
     """
-    return (engine or split_voice()[0]) == QWEN3
+    return ENGINES[engine or split_voice()[0]].streams
+
+
+def block_chars(engine: str | None = None) -> int:
+    """How much text the player may merge into one generation."""
+    return ENGINES[engine or split_voice()[0]].block_chars
 
 
 def stream(sentence: str, stop: threading.Event | None = None):
@@ -307,10 +253,12 @@ def stream(sentence: str, stop: threading.Event | None = None):
     which gives up the moment nobody is listening, and closing the generator
     (`stop`, GeneratorExit, or an exception in the caller) sets `cancelled`.
     """
+    global last_first_audio_ms
     engine, name = split_voice()
     chunks: queue.Queue = queue.Queue(maxsize=4)
     cancelled = threading.Event()
     finished = threading.Event()
+    t0 = time.perf_counter()
 
     def abandoned() -> bool:
         return cancelled.is_set() or (stop is not None and stop.is_set())
@@ -327,10 +275,9 @@ def stream(sentence: str, stop: threading.Event | None = None):
 
     def job():
         try:
-            if _engine != engine or _model is None:
-                _do_ensure(f"{engine}:{name}")
-            for piece in _synthesize_stream(sentence, engine, name, stop):
-                if not offer(piece):
+            _job_prelude(engine, name)
+            for piece in ENGINES[engine].synth(_model, sentence, name, stop):
+                if abandoned() or not offer(piece):
                     return
         except BaseException as e:      # noqa: BLE001 — re-raised in the caller
             offer(e)
@@ -344,16 +291,20 @@ def stream(sentence: str, stop: threading.Event | None = None):
     _start_worker()
     _jobs.put((job, [], threading.Event()))   # fire and forget; we drain `chunks`
 
+    first = True
     try:
         while True:
             try:
                 item = chunks.get(timeout=0.1)
             except queue.Empty:
-                if finished.is_set():
+                if finished.is_set() and chunks.empty():
                     return          # job done and everything drained
                 continue
             if isinstance(item, BaseException):
                 raise item
+            if first:
+                first = False
+                last_first_audio_ms = (time.perf_counter() - t0) * 1000
             yield item
     finally:
         # Reached on GeneratorExit too, i.e. whenever the caller stops

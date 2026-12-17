@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>aloud</string>
+	<key>CFBundleExecutable</key>
+	<string>aloud</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.helzeiah.aloud</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>aloud</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 helzeiah. MIT License.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>aloud reads the text you select and listens for its keyboard shortcut. Both need Accessibility access.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>aloud copies the selection in apps that don't expose it to Accessibility.</string>
+</dict>
+</plist>

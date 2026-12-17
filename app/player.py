@@ -441,11 +441,11 @@ def _worker():
                 _on_done()
 
 
-_BLOCK_CHARS = 700   # ~45 s of speech; well inside Qwen3's 4096-token budget
-
-
-def _merge_spans(text: str, spans: list, limit: int = _BLOCK_CHARS) -> list:
+def _merge_spans(text: str, spans: list, limit: int) -> list:
     """Group sentence spans into larger synthesis units.
+
+    `limit` is per engine (tts.block_chars(): 500–700 characters, ~30–45 s
+    of speech, inside every model's token budget).
 
     An autoregressive model re-derives the speaker's register on every call,
     so synthesizing sentence by sentence makes pitch wander between them —
@@ -494,7 +494,7 @@ def _speak(req: _Request):
     def produce():
         tracker = _U16Tracker(req.text)
         streaming = tts.supports_stream()
-        units = _merge_spans(req.text, spans) if streaming else spans
+        units = _merge_spans(req.text, spans, tts.block_chars()) if streaming else spans
         try:
             for start, end in units:
                 if req.stop.is_set():

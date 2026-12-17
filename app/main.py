@@ -25,7 +25,7 @@ from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOp
 from Foundation import NSDistributedNotificationCenter, NSObject
 from PyObjCTools import AppHelper
 
-from app import capture, config, highlighter, hotkeys, player, settings, tts
+from app import capture, config, highlighter, hotkeys, login, player, settings, tts
 from app.menubar import AloudApp
 
 _SHOW_SETTINGS_NOTE = "com.helzeiah.aloud.showSettings"
@@ -75,9 +75,6 @@ def apply_bindings():
 
 # ── Startup ────────────────────────────────────────────────────────────────────
 
-_ENGINE_NAMES = {tts.KOKORO: "Kokoro", tts.QWEN3: "Qwen3-TTS"}
-
-
 def _load_model():
     """Bring up the engine the configured voice needs. Runs off the main thread.
 
@@ -87,9 +84,9 @@ def _load_model():
     look hung.
     """
     engine = tts.split_voice()[0]
-    label = _ENGINE_NAMES.get(engine, engine)
+    label = tts.engine_name(engine)
     status = (f"Loading {label}…" if tts.is_downloaded(engine)
-              else f"Downloading {label} (one time)…")
+              else f"Downloading {label}, {tts.download_gb(engine):.1f} GB (one time)…")
     AppHelper.callAfter(_app.set_loading, status)
     try:
         tts.ensure()
@@ -106,6 +103,32 @@ def on_voice_change():
         threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 
 
+_trust_timer = None
+
+
+def _wait_for_accessibility():
+    """Start the hotkeys the moment Accessibility is granted — no relaunch.
+
+    TCC flips AXIsProcessTrusted() for a running process as soon as the
+    switch in System Settings goes on, and a CGEventTap created after that
+    works; only the old code's single check at launch needed a restart.
+    """
+    global _trust_timer
+    from ApplicationServices import AXIsProcessTrusted
+
+    def poll(timer):
+        if not AXIsProcessTrusted():
+            return
+        timer.stop()
+        if hotkeys.start():
+            apply_bindings()
+            _app.clear_error()
+            print("Accessibility granted — hotkeys on.", flush=True)
+
+    _trust_timer = rumps.Timer(poll, 1.5)
+    _trust_timer.start()
+
+
 def main():
     global _app
 
@@ -119,6 +142,7 @@ def main():
         sys.exit(0)
 
     config.load()
+    login.migrate(config)
 
     # Menu-bar-only app: never show in the Dock or Cmd-Tab. Without this the
     # process appears as "Python" in the Dock whenever it activates, because
@@ -165,10 +189,11 @@ def main():
     if trusted and hotkeys.start():
         apply_bindings()
     else:
-        _app.set_error("Grant Accessibility access, then relaunch")
-        print("No Accessibility permission — hotkeys disabled.\n"
-              "System Settings → Privacy & Security → Accessibility, "
-              "enable the app that launched aloud, then relaunch.", flush=True)
+        _app.set_error("Allow aloud in Accessibility settings")
+        print("No Accessibility permission yet — hotkeys start as soon as it's "
+              "granted (System Settings → Privacy & Security → Accessibility).",
+              flush=True)
+        _wait_for_accessibility()
 
     threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 

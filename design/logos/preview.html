@@ -1,0 +1,9 @@
+<!DOCTYPE html><html><body style="margin:0;padding:20px;background:#eee;font:14px -apple-system">
+<div id="g"></div>
+<script>
+const n=["one-line","equalizer","vibrate","text-to-sound","selection"];
+document.getElementById('g').innerHTML=n.map(k=>`<div style="display:flex;gap:18px;align-items:center;margin-bottom:16px">
+<b style="width:110px">${k}</b><img src="${k}-icon.svg" width="256"><img src="${k}-icon.svg" width="64"><img src="${k}-icon.svg" width="32"><img src="${k}-icon.svg" width="16">
+<div style="background:#3c4fa0;padding:6px 12px;border-radius:6px"><img src="${k}-glyph.svg" height="18"></div>
+<img src="${k}-wordmark.svg" height="80" onerror="this.remove()" style="background:#fff;padding:8px"></div>`).join('');
+</script></body></html>
