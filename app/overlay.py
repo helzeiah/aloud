@@ -133,7 +133,8 @@ def _attributed(highlight_index: int) -> NSAttributedString:
             continue  # already spoken: full label color
         if i == highlight_index:
             result.addAttribute_value_range_(
-                NSBackgroundColorAttributeName, NSColor.controlAccentColor(), (start, length))
+                NSBackgroundColorAttributeName,
+                NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 0.353, 0.212, 1.0), (start, length))
             result.addAttribute_value_range_(
                 NSForegroundColorAttributeName, NSColor.whiteColor(), (start, length))
         else:

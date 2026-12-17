@@ -9,8 +9,9 @@ Chrome page content captured via clipboard), the caller falls back to the
 caption overlay instead.
 
 A transparent, click-through, full-screen panel hosts a view that draws:
-  - a pale yellow tint over every word of the current sentence,
-  - a stronger orange highlight over the word being spoken.
+  - a pale coral tint over every word of the current sentence,
+  - a stronger coral highlight over the word being spoken
+(the app icon's coral, #FF5A36, so the highlight reads as aloud's).
 Word rects are re-queried as the spoken word advances, so highlights track
 scrolling; if the current word's rect moved, the whole sentence is re-queried.
 
@@ -54,6 +55,8 @@ _view = None
 _ranges: list[tuple[int, int]] = []
 _rects: list = []  # AX top-left-origin global rects, parallel to _ranges (None = off-screen)
 
+_CORAL = NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 0.353, 0.212, 1.0)
+
 
 class _HighlightView(NSView):
     def init(self):
@@ -65,11 +68,11 @@ class _HighlightView(NSView):
         return self
 
     def drawRect_(self, _dirty):
-        NSColor.systemYellowColor().colorWithAlphaComponent_(0.28).set()
+        _CORAL.colorWithAlphaComponent_(0.16).set()
         for r in self.tints:
             NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(r, 3.0, 3.0).fill()
         if self.accent is not None:
-            NSColor.systemOrangeColor().colorWithAlphaComponent_(0.50).set()
+            _CORAL.colorWithAlphaComponent_(0.42).set()
             NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
                 self.accent, 3.0, 3.0).fill()
 
