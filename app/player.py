@@ -59,8 +59,30 @@ callbacks for the caption overlay.
 
 request(text) : interrupt current speech, speak text
 stop()        : interrupt current speech
+
+Controls (the Dynamic Island and the menu bar use these)
+--------------------------------------------------------
+pause() / resume() / toggle_pause()
+    Pausing never stops the stream: the consumer fades out over 10 ms and
+    then feeds silence until resumed, because an underrun would clip the
+    next phoneme (see "No mid-request underrun" above). A paused read holds
+    the MLX thread once the producer's queue is full.
+skip(delta)
+    -1 / +1 sentence. Implemented as a new request for the rest of the text
+    from the target sentence, sharing the old one's _Session, so it reuses
+    the proven preemption path instead of seeking inside a generation.
+    Previous restarts the current sentence if it has played for > 2 s.
+state(), level()
+    "idle" | "playing" | "paused", and the smoothed loudness (0..1) of what
+    is being written, for the menu bar animation.
+add_listener(fn)
+    fn(info) on start, sentence change, pause, resume and end, from the
+    player thread; keep it quick. Sentence position inside a streamed block
+    is estimated from a measured characters-per-second rate.
 """
 
+import bisect
+import itertools
 import queue
 import re
 import threading
@@ -70,7 +92,7 @@ import traceback
 import numpy as np
 import sounddevice as sd
 
-from app import tts
+from app import config, tts
 from app.split import is_hard_break, split_spans
 
 _WORD = re.compile(r"\S+")
@@ -88,6 +110,10 @@ _on_start = None      # () -> None        audio started
 _on_done = None       # () -> None        audio finished or was stopped
 _on_sentence = None   # (element, words, ranges) -> None   sentence starts playing
 _on_word = None       # (element, index, range) -> None    word `index` is being spoken
+_listeners: list = []  # fn(info: dict), see add_listener()
+_active: "_Request | None" = None   # the request _speak() is running, if any
+_level = 0.0          # smoothed loudness of the audio being written, 0..1
+_CPS = 16.0           # characters per second of speech at speed 1.0 (Breeze and Kokoro measure 15.8-16.2)
 
 # ── Warm-stream state (guarded by _stream_lock) ──────────────────────────────
 _stream_lock = threading.Lock()
@@ -139,15 +165,52 @@ def _arm_idle_timer():
     _idle_timer.start()
 
 
-class _Request:
-    __slots__ = ("text", "element", "base", "stop", "t_request")
+_session_ids = itertools.count(1)
 
-    def __init__(self, text: str, element=None, base: int = 0):
+
+class _Session:
+    """One read as the listener sees it. Skipping starts a new _Request for
+    the rest of the text but keeps the _Session, so the sentence count,
+    elapsed time and the reading-rate estimate carry on."""
+    __slots__ = ("id", "text", "spans", "total_chars", "speech_s", "rate_chars",
+                 "rate_secs", "started")
+
+    def __init__(self, text: str):
+        self.id = next(_session_ids)
+        self.text = text
+        self.spans = split_spans(text)
+        self.total_chars = (self.spans[-1][1] - self.spans[0][0]) if self.spans else 0
+        self.speech_s = 0.0      # seconds of speech written by earlier requests of this read
+        self.rate_chars = 0.0    # measured on finished units: chars and seconds of speech
+        self.rate_secs = 0.0
+        self.started = False     # "start" sent to listeners
+
+    def rate(self) -> float:
+        if self.rate_secs > 1.0:
+            return self.rate_chars / self.rate_secs
+        return _CPS * float(config.get("speed") or 1.0)
+
+
+class _Request:
+    __slots__ = ("text", "element", "base", "stop", "t_request", "paused",
+                 "session", "char_base", "sentence_offset", "end_reason",
+                 "spans", "now_local", "sentence_t")
+
+    def __init__(self, text: str, element=None, base: int = 0, session=None,
+                 char_base: int = 0, sentence_offset: int = 0):
         self.text = text
         self.element = element  # AX element the text came from (or None)
         self.base = base        # UTF-16 offset of text[0] within that element
         self.stop = threading.Event()
         self.t_request = time.perf_counter()   # timestamp of player.request() call
+        self.paused = threading.Event()
+        self.session = session or _Session(text)
+        self.char_base = char_base              # text[0] is session.text[char_base]
+        self.sentence_offset = sentence_offset  # spans[0] is session.spans[sentence_offset]
+        self.end_reason = None   # "stop" | "replaced" | "skip"; None = ran to the end
+        self.spans = None        # this request's sentence spans, set by _speak()
+        self.now_local = 0       # index into self.spans of the sentence playing now
+        self.sentence_t = 0.0    # speech seconds (session) when that sentence began
 
 
 class _U16Tracker:
@@ -184,6 +247,7 @@ def request(text: str, element=None, base: int = 0):
     global _current
     with _lock:
         if _current:
+            _current.end_reason = _current.end_reason or "replaced"
             _current.stop.set()
         _current = _Request(text, element, base)
         _q.put(_current)
@@ -192,8 +256,119 @@ def request(text: str, element=None, base: int = 0):
 def stop():
     """Stop reading without starting anything new."""
     with _lock:
-        if _current:
+        if _current and not _current.stop.is_set():
+            _current.end_reason = _current.end_reason or "stop"
             _current.stop.set()
+
+
+def _live() -> "_Request | None":
+    """The request that is (or is about to be) reading. Call with _lock."""
+    r = _current
+    return r if r is not None and not r.stop.is_set() else None
+
+
+def pause():
+    with _lock:
+        r = _live()
+        if r is not None:
+            r.paused.set()
+
+
+def resume():
+    with _lock:
+        r = _live()
+        if r is not None:
+            r.paused.clear()
+
+
+def toggle_pause():
+    with _lock:
+        r = _live()
+        if r is None:
+            return
+        if r.paused.is_set():
+            r.paused.clear()
+        else:
+            r.paused.set()
+
+
+def skip(delta: int) -> bool:
+    """Jump `delta` sentences (-1 previous, +1 next). Previous restarts the
+    current sentence instead once it has played for more than 2 seconds,
+    as media players do. Next past the last sentence ends the read."""
+    global _current
+    with _lock:
+        r = _live()
+        if r is None or r.spans is None:
+            return False
+        local = r.now_local
+        if delta < 0 and r.session.speech_s - r.sentence_t > 2.0 and _active is r:
+            delta += 1                  # first press: back to this sentence's start
+        target = max(0, local + delta)
+        if target >= len(r.spans):
+            r.end_reason = "stop"
+            r.stop.set()
+            return True
+        start = r.spans[target][0]
+        nxt = _Request(r.text[start:], r.element, r.base + _u16len(r.text[:start]),
+                       session=r.session, char_base=r.char_base + start,
+                       sentence_offset=r.sentence_offset + target)
+        r.end_reason = "skip"
+        r.stop.set()
+        _current = nxt
+        _q.put(nxt)
+        return True
+
+
+def state() -> str:
+    """"idle", "playing" or "paused"."""
+    r = _active
+    if r is None or r.stop.is_set():
+        return "idle"
+    return "paused" if r.paused.is_set() else "playing"
+
+
+def level() -> float:
+    """Smoothed loudness (0..1) of the audio being written right now."""
+    return _level if _active is not None else 0.0
+
+
+def add_listener(fn):
+    """fn(info) with info = {event, session, index (1-based), total, sentence,
+    elapsed, remaining, progress (0..1), paused}. event is one of start,
+    sentence, pause, resume, end (ran out of text), stop, replaced."""
+    _listeners.append(fn)
+
+
+def _emit(event: str, req: "_Request", index: int | None = None,
+          position: float | None = None):
+    if not _listeners:
+        return
+    s = req.session
+    if index is None:
+        index = req.sentence_offset + req.now_local
+    if position is None:   # chars into the session's text
+        position = req.char_base + (req.spans[req.now_local][0] if req.spans else 0)
+    done = max(0.0, min(float(s.total_chars), position - (s.spans[0][0] if s.spans else 0)))
+    if event == "end":
+        done = float(s.total_chars)
+    sentence = ""
+    if 0 <= index < len(s.spans):
+        a, b = s.spans[index]
+        sentence = " ".join(s.text[a:b].split())
+    info = {
+        "event": event, "session": s.id,
+        "index": min(index, max(len(s.spans) - 1, 0)) + 1, "total": len(s.spans),
+        "sentence": sentence, "elapsed": s.speech_s,
+        "remaining": max(0.0, (s.total_chars - done) / s.rate()),
+        "progress": done / s.total_chars if s.total_chars else 1.0,
+        "paused": req.paused.is_set(),
+    }
+    for fn in list(_listeners):
+        try:
+            fn(info)
+        except Exception:
+            traceback.print_exc()
 
 
 def _put_or_abort(audio_q: queue.Queue, item, stop_evt: threading.Event) -> bool:
@@ -422,12 +597,14 @@ def _word_starts(words: list[str], n_samples: int) -> list[int]:
 
 
 def _worker():
+    global _active, _level
     while True:
         req = _q.get()
         if req.stop.is_set():
             continue
         if _on_start:
             _on_start()
+        _active = req
         try:
             _speak(req)
         except Exception as e:
@@ -437,6 +614,11 @@ def _worker():
             with _lock:
                 if req is _current:
                     req.stop.set()
+                reason = req.end_reason or "end"
+            _active = None
+            _level = 0.0
+            if reason != "skip" and req.session.started:
+                _emit(reason, req)
             if _on_done:
                 _on_done()
 
@@ -472,21 +654,81 @@ def _merge_spans(text: str, spans: list, limit: int) -> list:
 
 class _Piece:
     """One unit of audio for the consumer: a whole sentence, or a streamed
-    piece of one. `words` is set only on the piece that opens a sentence."""
-    __slots__ = ("words", "ranges", "audio", "fade_in", "fade_out")
+    piece of one. `words` is set only on the piece that opens a sentence.
+    `unit` is the (start, end) of the text it belongs to, on every piece."""
+    __slots__ = ("words", "ranges", "audio", "fade_in", "fade_out", "unit")
 
-    def __init__(self, words, ranges, audio, fade_in, fade_out):
+    def __init__(self, words, ranges, audio, fade_in, fade_out, unit=None):
         self.words = words
         self.ranges = ranges
         self.audio = audio
         self.fade_in = fade_in
         self.fade_out = fade_out
+        self.unit = unit
+
+
+class _Playhead:
+    """Where in the text the audio being written is, for the listeners.
+
+    Non-streamed units are one sentence of known length, so the sentence is
+    exact. A streamed unit (several sentences, one generation) has no length
+    until it ends, so the position inside it comes from a reading rate
+    measured on the units already finished."""
+
+    def __init__(self, req: _Request):
+        self.req = req
+        self.starts = [a for a, _ in req.spans]
+        self.unit = None
+        self.unit_samples = 0
+        self.unit_known = None   # total samples, when the unit came whole
+        self.announced = False   # this request has told the listeners where it is
+
+    def begin(self, piece: "_Piece", n_samples: int):
+        if piece.words is not None:
+            self.unit = piece.unit
+            self.unit_samples = 0
+            self.unit_known = n_samples if piece.fade_out else None
+
+    def advance(self, n: int):
+        req, s = self.req, self.req.session
+        self.unit_samples += n
+        s.speech_s += n / tts.SR
+        if self.unit is None:
+            return
+        a, b = self.unit
+        if self.unit_known:
+            frac = self.unit_samples / self.unit_known
+        else:
+            expect = (b - a) / s.rate() * tts.SR
+            frac = self.unit_samples / expect if expect else 1.0
+        pos = a + min(1.0, frac) * (b - a)
+        first = bisect.bisect_right(self.starts, a) - 1
+        local = max(first, min(len(self.starts) - 1, bisect.bisect_right(self.starts, pos) - 1))
+        if not s.started:
+            event = "start"
+            s.started = True
+        elif not self.announced or local != req.now_local:
+            event = "sentence"      # also a skip's first audio: same read, new place
+        else:
+            return
+        self.announced = True
+        req.now_local = local
+        req.sentence_t = s.speech_s
+        _emit(event, req, position=req.char_base + pos)
+
+    def finish_unit(self):
+        if self.unit is not None and self.unit_samples:
+            s = self.req.session
+            s.rate_chars += self.unit[1] - self.unit[0]
+            s.rate_secs += self.unit_samples / tts.SR
 
 
 def _speak(req: _Request):
     spans = split_spans(req.text)
     if not spans:
         return
+    req.spans = spans
+    head = _Playhead(req)
 
     # Producer-consumer: synthesize sentence N+1 while N is playing.
     audio_q: queue.Queue = queue.Queue(maxsize=2)
@@ -510,7 +752,7 @@ def _speak(req: _Request):
                 if not streaming:
                     result = tts.generate(sentence)
                     if not _put_or_abort(audio_q, _Piece(words, ranges, result.audio,
-                                                         True, True), req.stop):
+                                                         True, True, (start, end)), req.stop):
                         return
                     continue
 
@@ -534,13 +776,14 @@ def _speak(req: _Request):
                         continue
                     send, carry = buf[:-_FADE_N], buf[-_FADE_N:]
                     if not _put_or_abort(audio_q, _Piece(words if first else None,
-                                                        ranges, send, first, False),
+                                                        ranges, send, first, False,
+                                                        (start, end)),
                                          req.stop):
                         return
                     first = False
                 if carry.size and not _put_or_abort(
                         audio_q, _Piece(words if first else None, ranges,
-                                        carry, first, True), req.stop):
+                                        carry, first, True, (start, end)), req.stop):
                     return
         finally:
             _put_or_abort(audio_q, None, req.stop)
@@ -584,7 +827,11 @@ def _speak(req: _Request):
                 item = audio_q.get(timeout=0.04)
             except queue.Empty:
                 if stream is not None:
-                    stream.write(gap_filler)
+                    if req.paused.is_set():
+                        _hold_paused(req, stream, gap_filler)
+                    else:
+                        stream.write(gap_filler)
+                        _settle_level(0.0)
                 continue
             if item is None:
                 break
@@ -612,7 +859,7 @@ def _speak(req: _Request):
                       flush=True)
 
             _play_piece(req, stream, item,
-                        _condition(item.audio, item.fade_in, item.fade_out))
+                        _condition(item.audio, item.fade_in, item.fade_out), head)
     finally:
         aborted = req.stop.is_set()
         if stream is not None:
@@ -633,7 +880,25 @@ def _speak(req: _Request):
                 _return_warm_stream(opened[0], aborted=False)
 
 
-def _play_piece(req: _Request, stream, piece: "_Piece", audio: np.ndarray):
+def _settle_level(target: float):
+    """Fast attack, slow release, so the menu bar's bars breathe with the voice."""
+    global _level
+    _level = target if target > _level else _level * 0.8 + target * 0.2
+
+
+def _hold_paused(req: _Request, stream, silence: np.ndarray):
+    """Feed silence while paused: the stream must not underrun (CLAUDE.md)."""
+    _settle_level(0.0)
+    _emit("pause", req)
+    while req.paused.is_set() and not req.stop.is_set():
+        stream.write(silence)
+        _settle_level(0.0)
+    if not req.stop.is_set():
+        _emit("resume", req)
+
+
+def _play_piece(req: _Request, stream, piece: "_Piece", audio: np.ndarray,
+                head: "_Playhead | None" = None):
     """Write one piece, firing highlight callbacks when it opens a sentence.
 
     Per-word callbacks need the sentence's total length to place words in
@@ -643,21 +908,48 @@ def _play_piece(req: _Request, stream, piece: "_Piece", audio: np.ndarray):
     words, ranges = piece.words, piece.ranges
     if words is not None and _on_sentence:
         _on_sentence(req.element, words, ranges)
+    if head is not None:
+        head.begin(piece, len(audio))
 
     whole_sentence = words is not None and piece.fade_out
     starts = _word_starts(words, len(audio)) if whole_sentence else []
 
     latency_samples = int((stream.latency or 0.05) * tts.SR)
+    silence = np.zeros(1200, dtype=np.float32)
     next_word = 0
     written = 0
+    fade_back_in = False
     while written < len(audio):
         if req.stop.is_set():
             return
+        if req.paused.is_set():
+            # Fade out over 10 ms rather than cutting mid-waveform (a click),
+            # then hold with silence; fade back in on resume.
+            n = min(_FADE_N, len(audio) - written)
+            if n:
+                stream.write(np.ascontiguousarray(
+                    audio[written:written + n] * np.linspace(1.0, 0.0, n, dtype=np.float32)))
+                written += n
+                if head is not None:
+                    head.advance(n)
+            _hold_paused(req, stream, silence)
+            fade_back_in = True
+            continue
         chunk = audio[written:written + _CHUNK]
+        if fade_back_in:
+            chunk = chunk.copy()
+            m = min(_FADE_N, len(chunk))
+            chunk[:m] *= np.linspace(0.0, 1.0, m, dtype=np.float32)
+            fade_back_in = False
         stream.write(np.ascontiguousarray(chunk))
         written += len(chunk)
+        _settle_level(min(1.0, float(np.sqrt(np.mean(chunk * chunk))) * 6.0))
+        if head is not None:
+            head.advance(len(chunk))
         if _on_word and starts:
             audible = written - latency_samples
             while next_word < len(starts) and starts[next_word] <= audible:
                 _on_word(req.element, next_word, ranges[next_word])
                 next_word += 1
+    if head is not None and piece.fade_out:
+        head.finish_unit()

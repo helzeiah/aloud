@@ -15,6 +15,8 @@ _DEFAULTS = {
     "hotkey_read":  "<ctrl>+<shift>+r",
     "hotkey_stop":  "<ctrl>+<shift>+.",
     "captions":     True,
+    # Show what's being read in the Dynamic Island (a Live Activity, macOS 27.3+).
+    "island":       True,
     # Qwen3-TTS only, not surfaced in the UI. The 1.7B model is the most
     # natural one that fits comfortably in RAM; swap in
     # "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit" to halve the
