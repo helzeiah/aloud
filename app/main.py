@@ -156,6 +156,11 @@ def _load_model():
 def on_voice_change():
     """Voice picked from the menu or settings window — reload if needed."""
     if tts.current_engine() != tts.split_voice()[0]:
+        # A paused read holds the MLX thread once its queue fills, and the
+        # load would wait behind it until resume; the old voice's read is
+        # moot anyway.
+        if player.state() == "paused":
+            player.stop()
         tts.begin_switch()
         threading.Thread(target=_load_model, daemon=True, name="model-load").start()
 

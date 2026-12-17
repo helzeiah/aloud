@@ -1,15 +1,23 @@
 # aloud — macOS menu bar text-to-speech app
 
-Select text anywhere, press ⌃⇧R, hear it read aloud by local AI TTS
-(Kokoro-82M for speed or Qwen3-TTS for quality, both via MLX on Apple
-Silicon). No internet needed after first run.
+Select text anywhere, press ⌃⇧R, hear it read aloud by local AI TTS (four
+engines, Breeze TTS 2 by default, all via MLX on Apple Silicon). No internet
+needed after first run.
 
 ## Run
-- `.venv/bin/python -m app.main` (terminal), or double-click `aloud.app`.
-- First run from a new launcher (Terminal vs aloud.app) needs a one-time
-  Accessibility grant: System Settings → Privacy & Security → Accessibility.
-  The app prompts automatically and shows a ⚠️ row in its menu until granted.
-- Logs from aloud.app launches: `~/Library/Logs/aloud.log`.
+- The app: `bash macos/build.sh --install` builds the self-contained
+  build/aloud.app (embedded CPython 3.13 + every dependency, ~1 GB, ~20 s)
+  into /Applications and relaunches it. `build/aloud.app/Contents/MacOS/aloud
+  --selftest` imports everything and synthesizes once without the UI.
+- Development: `.venv/bin/python -m app.main` (single-instance lock: quit the
+  installed app first).
+- Accessibility is granted per identity. The app is signed with the local
+  "aloud Local Code Signing" identity (macos/make-signing-identity.sh, its own
+  keychain under ~/.config/aloud/signing), so the grant survives rebuilds;
+  a terminal run needs its own grant. Until granted the menu header shows a
+  warning and an "Allow in Accessibility Settings…" row; hotkeys start the
+  moment it's granted (main.py polls AXIsProcessTrusted), no relaunch.
+- Logs: `~/Library/Logs/aloud.log` (boot.py redirects stdout/stderr there).
 
 ## Architecture (app/)
 - `main.py` — entry point. Sets `BLIS_NUM_THREADS=1` **before any imports**
@@ -122,9 +130,23 @@ Silicon). No internet needed after first run.
   setMaskImage_ — the vibrancy backdrop ignores layer cornerRadius (you get
   a square box behind the corners). Word timing in both modes is estimated
   char-proportionally; Kokoro doesn't expose per-word durations.
-- `menubar.py` — rumps UI: SF Symbol template icons (rendered to PNG by
-  `icons.py`, pulses while speaking), native checkmarks, ⌃⇧R-style shortcut
-  labels, press-to-capture rebinding, Start at Login (LaunchAgent plist).
+- `menubar.py` — rumps for the plain items, AppKit for what rumps can't do:
+  a header view (name + status line), a speed NSSlider row, and the Voice
+  submenu (built as a raw NSMenu: section headers, right-aligned tags via a
+  tab stop, actions on `_Target`). Shortcuts are real key equivalents parsed
+  from the config binding (fallback: appended text for non-printable keys).
+  `settings.py` calls `_app._refresh()` and `_app._on_voice_change()`; keep
+  those names. Shortcuts and Start at Login live in Settings only.
+- `icons.py` — the menu bar mark drawn with NSBezierPath in a drawing-handler
+  NSImage (template, resolution-independent): the app icon's corner brackets
+  plus five bars. `glyph(levels)` sets each bar between a dot and its icon
+  height; menubar animates it at 15 fps from `player.level()` while speaking
+  (fast attack, slow release) and breathes it, dimmed, while a model loads.
+  The image is swapped on the status item's button directly (rumps only
+  takes file paths); `_icon_nsimage` seeds rumps before the item exists.
+- `login.py` — open at login via SMAppService.mainAppService (works only from
+  the bundle, `available()` checks the bundle id); migrates the old
+  LaunchAgent plist once.
 
 ## Voices & engines
 `menubar.VOICE_GROUPS` is the single source of truth for both engines: 41
@@ -238,15 +260,20 @@ reads, then a normal read that must finish, and `tts.generate()` must still
 answer afterwards. `faulthandler.dump_traceback_later()` is the tool that
 found #2: it showed the producer on `chunks.get()` with the MLX worker idle.
 
-## Menu bar icon & launcher (macOS 26 gotcha)
-Running the app DIRECTLY inside a LaunchServices script-bundle launch
-leaves the NSStatusItem unplaced (window parked at (0,0)/off-screen,
-isVisible misleadingly True) — the icon never appears. Plain process
-launches (terminal/nohup) place it fine. Therefore
-aloud.app/Contents/MacOS/aloud SPAWNS the app detached (nohup …&) and
-exits; do not change it back to `exec`. Diagnosis tools: the app logs
-"status item: …" ~6s after launch; query AXExtrasMenuBar children
-positions externally.
+## App bundle & launcher (macos/)
+Contents/MacOS/aloud is a small C launcher (launcher.c) that embeds the
+bundled interpreter (Py_InitializeFromConfig, isolated: no env, no user
+site, no bytecode writes, which would break the signature seal) and runs
+Resources/boot.py. The process therefore IS aloud.app: bundle id, TCC
+identity, SMAppService and status-item placement all behave like a native
+app. (The old shell-script bundle had to spawn Python detached, because a
+script-bundle launch left the NSStatusItem unplaced on macOS 26.) The log
+line "status item: … frame=(0,0,…)" is normal: the window frame reads 0
+there even when placed; query AXExtrasMenuBar children for the real
+position (that attribute has no value while a full-screen app hides the
+menu bar). The app icon is drawn by macos/make_icon.py from the user's
+design into macos/resources/AppIcon.icns; build.sh adds CFBundleIconFile
+when it exists.
 
 ## Dynamic Island (Live Activity, macOS 27.3+)
 - Files:
@@ -282,15 +309,21 @@ positions externally.
 
 ## Settings window (app/settings.py)
 Opening aloud.app while an instance is running posts the distributed
-notification com.helzeiah.aloud.showSettings; the live instance opens a
-settings window (also via menu "Settings…") mirroring all menu
-customization + a "Quit aloud" button that stops the process. Closing the
-window keeps aloud running (it just hides; releasedWhenClosed=False).
+notification com.helzeiah.aloud.showSettings; the live instance opens the
+settings window (also via menu "Settings…"). Toolbar tabs: General (login,
+highlighting, Dynamic Island, Accessibility status, downloaded models),
+Voices (every voice with a preview button, speed), Shortcuts
+(press-to-capture), About. Previews are shipped clips
+(app/voices/previews/<engine>-<name>.m4a, made by tools/make_previews.py)
+played with NSSound, so they never touch the player's PortAudio stream or
+load a model. Closing the window keeps aloud running (it just hides;
+releasedWhenClosed=False).
 
 ## Config
 `~/.config/aloud/config.json` — voice / speed / hotkey_read /
 hotkey_stop / captions / island. Hotkey format `"<ctrl>+<shift>+r"`. Voice is `engine:name`.
-All editable from the menu. Four Qwen3-only keys are file-only:
+All editable from the menu or settings. `breeze_temperature` (0.9) is
+file-only, as are four Qwen3-only keys:
 `qwen_model` (swap in the 0.6B-4bit repo to halve memory), `qwen_language`
 (must name the language of the text being read), `qwen_instruct` (free-form
 style direction, e.g. "Read calmly, like an audiobook narrator"), and
@@ -301,7 +334,8 @@ cross-generation pitch drift, only bigger blocks do).
 ## Misc
 - `prototype.py` (original single-file MVP) and `benchmark.py` are reference
   only; they are not part of the app.
-- `aloud.app` is a shell-script bundle with absolute paths — personal use
-  only, can't be notarized/distributed as-is.
+- The bundle is signed with a local self-signed identity: personal use only,
+  it can't be notarized or distributed as-is. Breeze TTS 2's weights are
+  under a research / non-commercial license.
 - PortAudio prints `PaMacCore err='-50'` to stderr when speech is
   interrupted mid-stream; it's harmless noise.

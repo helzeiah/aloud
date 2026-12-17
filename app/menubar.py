@@ -540,7 +540,9 @@ class AloudApp(rumps.App):
         self._refresh()
 
     def _on_island_toggle(self, _):
+        from app import island
         config.set("island", not _island_enabled())
+        island.refresh()
         self._refresh()
 
     # ── Refresh ────────────────────────────────────────────────────────────────

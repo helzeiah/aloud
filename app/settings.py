@@ -267,6 +267,10 @@ class _Controller(NSObject):
 
     def islandToggled_(self, sender):
         config.set("island", bool(sender.state()))
+        from app import island
+        island.refresh()
+        if _app is not None:
+            _app._refresh()
         _sync()
 
     def openPrivacy_(self, sender):
